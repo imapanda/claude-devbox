@@ -1317,7 +1317,8 @@ if [ -n "$DS_RES" ] && [ -n "$DS_DEP" ]; then
         baseURL: ("https://" + $res + ".openai.azure.com/openai/v1"),
         apiKey: "{file:~/.config/opencode/azure-deepseek.key}"
       },
-      models: { ($dep): { name: "DeepSeek V4.1 Flash", limit: { context: 1000000, output: 128000 } } }
+      models: { ($dep): { name: "DeepSeek V4.1 Flash", limit: { context: 1000000, output: 128000 },
+        cost: { input: 0.30, output: 1.20, cache_read: 0.006 } } }
     }' "$F" > "$T"
     mv "$T" "$F"
     echo "DS_PROVIDER_OK"

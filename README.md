@@ -403,7 +403,7 @@ Ce que le script installe sur la VM :
 
 | Élément | Où | Détail |
 |---|---|---|
-| Fournisseur **Azure DeepSeek** | `~/.config/opencode/opencode.jsonc` | API compatible OpenAI de Foundry (`https://<ressource>.openai.azure.com/openai/v1`) |
+| Fournisseur **Azure DeepSeek** | `~/.config/opencode/opencode.jsonc` | API compatible OpenAI de Foundry (`https://<ressource>.openai.azure.com/openai/v1`), avec les prix Azure en Norme globale (0,30 $ / 1,20 $ par million de jetons, cache 0,006 $) pour que `devbox cost` et `opencode stats` comptent ce que coûte DeepSeek |
 | Agent **orchestrateur** | `~/.config/opencode/agents/orchestrateur.md` | Opus, ne peut pas modifier de fichier, peut appeler l'exécutant |
 | Agent **executant** | `~/.config/opencode/agents/executant.md` | DeepSeek avec effort de réflexion `high`, modifie et lance les commandes sans demander, `git push` interdit |
 
@@ -423,7 +423,7 @@ Vérifier sur la VM :
 ~/.opencode/bin/opencode debug agents | jq '.. | objects | select(.id? == "orchestrateur" or .id? == "executant") | {id, mode, model}'
 ```
 
-Les prompts des agents sont dans [`opencode/agents/`](opencode/agents) de ce dépôt. Les agents déjà présents sur la VM ne sont jamais écrasés : pour les modifier, édite `~/.config/opencode/agents/*.md` sur la VM puis `~/.opencode/bin/opencode reload`, ou supprime-les et relance `devbox opencode`. Autres modèles : `-OrchestratorModel` et `-ExecutorModel` (format `fournisseur/modèle`, `#high` pour l'effort de réflexion), mémorisés comme les paramètres DeepSeek.
+Les prompts des agents sont dans [`opencode/agents/`](opencode/agents) de ce dépôt. Un agent qui a son propre prompt perd les consignes d'outils par défaut d'OpenCode (outils dédiés plutôt que le shell, outil edit pour modifier) : elles sont reprises dans la section « Outils » de chaque prompt. Les agents déjà présents sur la VM ne sont jamais écrasés : pour les modifier, édite `~/.config/opencode/agents/*.md` sur la VM puis `~/.opencode/bin/opencode reload`, ou supprime-les et relance `devbox opencode`. Autres modèles : `-OrchestratorModel` et `-ExecutorModel` (format `fournisseur/modèle`, `#high` pour l'effort de réflexion), mémorisés comme les paramètres DeepSeek.
 
 ### Terminer
 

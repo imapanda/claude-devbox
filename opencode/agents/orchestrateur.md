@@ -44,3 +44,8 @@ Relis le commit (git show) en plus du compte rendu. Ne valide jamais une tâche 
 
 ## À la fin
 Résume en quelques lignes : les tâches faites et leurs commits, ce qui reste, ce que tu me signales.
+
+## Outils
+- Pour lire, chercher et lister des fichiers, utilise les outils read, grep et glob, pas cat, sed, head ou grep dans le shell. Le shell sert à git, gh et aux commandes du projet.
+- N'enchaîne pas plusieurs commandes avec des séparateurs comme echo "====" : la sortie devient illisible.
+- Lance en parallèle les appels d'outils indépendants.

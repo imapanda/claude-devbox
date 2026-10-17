@@ -29,3 +29,9 @@ Fichiers modifiés :
 Commandes lancées et résultat :
 Écarts par rapport à la demande :
 Doutes ou points à vérifier :
+
+## Outils
+- Pour lire, chercher et lister des fichiers, utilise les outils read, grep et glob, pas cat, sed, head ou grep dans le shell. Le shell sert à git, gh, aux tests et aux commandes du projet.
+- N'enchaîne pas plusieurs commandes avec des séparateurs comme echo "====" : la sortie devient illisible.
+- Modifie un fichier existant avec l'outil edit et crée un fichier avec write.
+- Lance en parallèle les appels d'outils indépendants.
