@@ -16,6 +16,7 @@ Tout tient dans un seul script PowerShell : `DevBox.ps1`.
 - [Travailler sur plusieurs projets](#travailler-sur-plusieurs-projets)
   - [Ajouter un projet](#ajouter-un-projet)
 - [Arrêt automatique](#arrêt-automatique)
+- [Ménage automatique](#ménage-automatique)
 - [Bureau graphique (DCV)](#bureau-graphique-dcv)
 - [Navigateur pour Claude](#navigateur-pour-claude)
 - [OpenCode](#opencode)
@@ -234,6 +235,8 @@ Les paramètres de création sont mémorisés sur le PC : ces commandes n'en dem
 | `devbox-off` | éteint la VM tout de suite |
 | `devbox-off 10` | éteint la VM dans 10 minutes (`devbox-off cancel` pour annuler) |
 | `devbox-hold 2h` | suspend l'arrêt automatique pendant 2 heures (`devbox-hold off` pour le réactiver) |
+| `devbox-menage --test` | montre ce que le [ménage automatique](#ménage-automatique) supprimerait, sans rien toucher |
+| `devbox-menage` | lance le ménage tout de suite |
 
 ### Surveiller le CPU et la RAM en direct
 
@@ -318,6 +321,36 @@ Bon à savoir :
 - « S'éteindre » veut dire arrêtée, pas supprimée : le disque et ton code restent intacts. Relance avec `-Action Start`.
 - À l'arrêt, la session Claude Desktop se coupe. Ton historique est conservé sur la VM.
 - Une boucle garde la VM allumée tant que deux itérations sont espacées de moins de 2 heures.
+
+## Ménage automatique
+
+Chaque session en worktree et chaque sous-agent de Claude crée une copie complète du dépôt, dépendances comprises. Avec les images et le cache Docker, le disque se remplit vite. Une fois par semaine, `devbox-menage` fait de la place. Si la VM est éteinte à ce moment-là, il passe au démarrage suivant.
+
+| Supprimé | Condition |
+|---|---|
+| Cache de build Docker | inutilisé depuis 7 jours |
+| Images Docker | plus de 30 jours, aucun conteneur ne les utilise (l'image du navigateur de Claude est re-téléchargée aussitôt) |
+| Volumes Docker anonymes | aucun conteneur ne les utilise |
+| Worktrees git des dépôts de `~/projets` | aucun fichier modifié, inactifs depuis 7 jours, ouverts dans aucune session, **et** tous leurs commits sont sur GitHub ou leur PR est fusionnée |
+
+Jamais touchés : les volumes nommés (bases de données des stacks Docker Compose), les branches et le dossier principal des dépôts. Un worktree qui contient du travail absent de GitHub reste en place : à toi de le pousser ou de le supprimer.
+
+La VM limite aussi les logs de chaque conteneur Docker à 3 × 10 Mo et les journaux système à 200 Mo.
+
+| Pour | Commande (PowerShell sur le PC) |
+|---|---|
+| voir ce qui serait supprimé, sans rien toucher | `ssh devbox devbox-menage --test` |
+| lancer le ménage tout de suite | `ssh devbox devbox-menage` |
+| voir le résultat des derniers passages | `ssh devbox "journalctl -t devbox-menage -n 5"` |
+| voir la place libre | `ssh devbox "df -h /; docker system df"` |
+
+**VM créée avant l'ajout du ménage** : installe-le une fois, depuis le dossier du dépôt.
+
+```powershell
+([regex]::Match((Get-Content -Raw .\DevBox.ps1), '(?s)# >>> menage.*?# <<< menage').Value -replace "`r`n", "`n") | ssh devbox "sudo bash -s"
+```
+
+Si des conteneurs tournent, la limite des logs Docker ne s'applique qu'au prochain démarrage de la VM, et seulement aux conteneurs créés ensuite. Pour une stack Docker Compose déjà lancée : `docker compose down` puis `docker compose up -d`.
 
 ## Bureau graphique (DCV)
 
@@ -586,6 +619,7 @@ Installe-lui le navigateur Playwright : voir [Navigateur pour Claude](#navigateu
 | Installation incomplète | Journal sur la VM : `ssh devbox "sudo tail -n 100 /var/log/devbox-init.log"` |
 | La VM s'éteint trop tôt | Augmente le délai (`-Action Idle -IdleMinutes 30`) ou utilise `devbox-hold 2h` |
 | La VM ne s'éteint jamais | `ssh devbox "ls /var/lib/devbox/claude; journalctl -t devbox"` |
+| Disque presque plein | `ssh devbox "df -h /; docker system df"` pour voir ce qui prend la place, puis `ssh devbox devbox-menage --test`. Les worktrees gardés contiennent du travail absent de GitHub : pousse-le ou supprime-les à la main |
 | Bureau graphique injoignable | `ssh devbox "sudo dcv list-sessions"`, puis relance `-Action Dcv` |
 | Caractères parasites (graphiques de `btop`) dans PowerShell | La VM s'est éteinte pendant que `btop` tournait, le terminal n'a pas été remis en état : tape `cls`, ou ferme l'onglet |
 | `cd` : chemin introuvable | Le dépôt n'est pas au même endroit sur chaque PC : utilise le [raccourci `devbox`](#raccourci-devbox-recommandé) |
@@ -618,6 +652,7 @@ Ce que le script crée :
 | Rôle IAM de la VM | SSM et licence DCV uniquement |
 | Groupe de sécurité | aucune règle entrante |
 | Logiciels | Docker et Compose, Git, GitHub CLI, Claude Code en ligne de commande, OpenCode 2 (au premier `-Action OpenCode`), navigateur Playwright pour Claude, htop et btop, bureau XFCE (clavier AZERTY), Amazon DCV, Firefox |
+| Entretien | arrêt automatique, ménage hebdomadaire `devbox-menage`, logs Docker limités à 30 Mo par conteneur, journaux système à 200 Mo |
 | Sur le PC | une clé SSH propre au PC, une entrée `devbox` dans `~/.ssh/config`, un fichier d'état dans `%USERPROFILE%\.devbox\` |
 | Budget (option) | alerte e-mail à 80 % du budget mensuel (réel) et à 100 % (prévision) |
 
