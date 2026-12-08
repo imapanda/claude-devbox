@@ -6,7 +6,8 @@
 .DESCRIPTION
     Actions :
       Create    Cree tout : connexion au bon compte, role IAM, groupe de securite sans port entrant,
-                instance Ubuntu 24.04 (Docker, bureau XFCE, DCV, arret auto), cle SSH, ~/.ssh/config, budget.
+                instance Ubuntu 24.04 (Docker, bureau XFCE, DCV, arret auto, menage hebdomadaire),
+                cle SSH, ~/.ssh/config, budget.
       Join      Configure un autre PC pour une VM existante : cle SSH propre au PC, ~/.ssh/config.
       Start     Demarre la machine (et reconnecte le compte AWS si la session SSO a expire).
       Stop      Arrete la machine (seul le disque reste facture).
@@ -339,6 +340,112 @@ systemctl enable --now dcvserver
 systemctl enable devbox-dcv-session.service
 systemctl start devbox-dcv-session.service || echo "Session DCV creee plus tard par DevBox.ps1 -Action Dcv"
 systemctl enable --now devbox-idle.timer
+
+# >>> menage : logs Docker limites, journaux plafonnes, menage hebdomadaire (devbox-menage)
+install -d /etc/docker /etc/systemd/journald.conf.d
+[ -e /etc/docker/daemon.json ] || cat > /etc/docker/daemon.json <<'EOF'
+{ "log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "3" } }
+EOF
+# Sans conteneur en marche, Docker relit sa configuration tout de suite ; sinon au prochain demarrage
+[ -n "$(docker ps -q 2>/dev/null)" ] || systemctl restart docker
+printf '[Journal]\nSystemMaxUse=200M\n' > /etc/systemd/journald.conf.d/devbox.conf
+systemctl restart systemd-journald
+
+cat > /usr/local/bin/devbox-menage <<'EOF'
+#!/bin/bash
+# Menage hebdomadaire (devbox-menage.timer). devbox-menage --test : simulation, rien n'est supprime.
+# Supprime le cache de build Docker inutilise depuis 7 jours, les images de plus de 30 jours sans conteneur,
+# les volumes anonymes orphelins, et les worktrees git propres, inactifs depuis 7 jours, non ouverts,
+# dont les commits sont sur GitHub ou dont la PR est fusionnee. Ne touche ni aux branches ni aux volumes nommes.
+TEST=0; [ "${1:-}" = "--test" ] && TEST=1
+JOURS=7
+PW=mcr.microsoft.com/playwright/mcp
+libre() { df --output=avail -BM / | tail -1 | tr -dc 0-9; }
+avant=$(libre)
+if [ "$TEST" -eq 1 ]; then
+  echo "== Docker (le menage ne retire que le cache de plus de 7 jours et les images de plus de 30 jours)"
+  docker system df | awk 'NR==1 || /Images|Local Volumes|Build Cache/'
+  echo; echo "== Worktrees"
+else
+  docker builder prune -af --filter until=168h >/dev/null 2>&1
+  docker image prune -af --filter until=720h >/dev/null 2>&1
+  docker volume prune -f >/dev/null 2>&1
+  # Le navigateur de Claude ne tourne que pendant les sessions : on garde son image prete
+  docker image inspect "$PW" >/dev/null 2>&1 || docker pull -q "$PW" >/dev/null 2>&1
+fi
+limite=$(( $(date +%s) - JOURS * 86400 ))
+cwds=$(for p in /proc/[0-9]*/cwd; do readlink "$p" 2>/dev/null; done | sort -u)
+sup=0; gar=0
+for gd in /home/ubuntu/projets/*/.git /home/ubuntu/*/.git; do
+  [ -d "$gd" ] || continue
+  repo=${gd%/.git}
+  [ "$(git -C "$repo" worktree list 2>/dev/null | wc -l)" -gt 1 ] || continue
+  timeout 60 git -C "$repo" fetch -q origin 2>/dev/null
+  fus=$(cd "$repo" && timeout 60 gh pr list --state merged --limit 1000 --json headRefName --jq '.[].headRefName' 2>/dev/null)
+  while read -r wt; do
+    [ "$wt" = "$repo" ] && continue
+    [ -d "$wt" ] || continue
+    git -C "$wt" rev-parse -q --verify HEAD >/dev/null 2>&1 || continue
+    nom="$(basename "$repo")/$(basename "$wt")"
+    # Activite lue avant git status, qui peut reecrire l'index
+    act=$(git -C "$wt" log -1 --format=%ct 2>/dev/null || echo 0)
+    rl="$(git -C "$wt" rev-parse --absolute-git-dir)/logs/HEAD"
+    [ -f "$rl" ] && [ "$(stat -c %Y "$rl")" -gt "$act" ] && act=$(stat -c %Y "$rl")
+    r=""
+    if printf '%s\n' "$cwds" | grep -qxF -e "$wt" || printf '%s\n' "$cwds" | grep -qF "$wt/"; then r="ouvert dans une session"
+    elif [ "$act" -gt "$limite" ]; then r="actif il y a moins de $JOURS jours"
+    elif [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then r="fichiers modifies non commites"
+    else
+      n=$(git -C "$wt" rev-list --count HEAD --not --remotes 2>/dev/null || echo 1)
+      b=$(git -C "$wt" symbolic-ref -q --short HEAD)
+      if [ "$n" != "0" ] && ! { [ -n "$b" ] && printf '%s\n' "$fus" | grep -qxF "$b"; }; then
+        r="$n commit(s) absents de GitHub, pas de PR fusionnee"
+      fi
+    fi
+    if [ -n "$r" ]; then gar=$((gar+1)); [ "$TEST" -eq 1 ] && echo "  garde         $nom ($r)"
+    elif [ "$TEST" -eq 1 ]; then sup=$((sup+1)); echo "  supprimerait  $nom"
+    elif git -C "$repo" worktree remove "$wt" >/dev/null 2>&1; then sup=$((sup+1))
+    else gar=$((gar+1)); fi
+  done < <(git -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p')
+  [ "$TEST" -eq 1 ] || git -C "$repo" worktree prune
+done
+if [ "$TEST" -eq 1 ]; then echo; echo "Worktrees : $sup a supprimer, $gar a garder"; exit 0; fi
+apres=$(libre)
+msg="Menage fait : $sup worktree(s) supprime(s), $gar garde(s), $(( (apres - avant) / 1024 )) Go liberes, $(( apres / 1024 )) Go libres"
+echo "$msg"; logger -t devbox-menage "$msg"
+EOF
+chmod 755 /usr/local/bin/devbox-menage
+
+cat > /etc/systemd/system/devbox-menage.service <<'EOF'
+[Unit]
+Description=Menage devbox (Docker, worktrees fusionnes)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Environment=HOME=/home/ubuntu
+ExecStart=/usr/local/bin/devbox-menage
+Nice=19
+IOSchedulingClass=idle
+EOF
+
+cat > /etc/systemd/system/devbox-menage.timer <<'EOF'
+[Unit]
+Description=Menage devbox chaque semaine
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now devbox-menage.timer
+# <<< menage
 
 # Navigateur dans le bureau (facultatif)
 snap install firefox || true
@@ -893,6 +1000,7 @@ function New-DevBox {
   Bureau DCV     : .\DevBox.ps1 -Action Dcv
   Arret          : .\DevBox.ps1 -Action Stop   (automatique $IdleMinutes min apres la fin du travail de Claude)
   Delai d'arret  : .\DevBox.ps1 -Action Idle -IdleMinutes 60
+  Menage disque  : automatique chaque semaine (simulation : ssh $Name devbox-menage --test)
   Demarrage      : .\DevBox.ps1 -Action Start
   Plus puissant  : .\DevBox.ps1 -Action Resize -InstanceType c8a.4xlarge
 "@
