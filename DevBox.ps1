@@ -99,18 +99,15 @@ New-Item -ItemType Directory -Force -Path $StateDir, $TmpDir, $SshDir | Out-Null
 $State = $null
 if (Test-Path $StatePath) { $State = Get-Content $StatePath -Raw | ConvertFrom-Json }
 
-function Resolve-Setting([string]$Key, $Current) {
-    if ($Bound.ContainsKey($Key)) { return $Current }
-    if ($State -and ($State.PSObject.Properties.Name -contains $Key) -and $State.$Key) { return $State.$Key }
-    return $Current
+# Un parametre non fourni reprend la valeur memorisee. On n'affecte la variable que si l'etat
+# en donne une : une variable de parametre garde ses [ValidatePattern] et toute affectation est
+# revalidee, si bien qu'y remettre une chaine vide ferait echouer le script.
+foreach ($key in 'AwsProfile', 'AccountId', 'Region', 'DeepSeekResource', 'DeepSeekDeployment', 'OrchestratorModel', 'ExecutorModel') {
+    if ($Bound.ContainsKey($key)) { continue }
+    if ($State -and ($State.PSObject.Properties.Name -contains $key) -and $State.$key) {
+        Set-Variable -Name $key -Value $State.$key
+    }
 }
-$AwsProfile = Resolve-Setting 'AwsProfile' $AwsProfile
-$AccountId  = Resolve-Setting 'AccountId'  $AccountId
-$Region     = Resolve-Setting 'Region'     $Region
-$DeepSeekResource   = Resolve-Setting 'DeepSeekResource'   $DeepSeekResource
-$DeepSeekDeployment = Resolve-Setting 'DeepSeekDeployment' $DeepSeekDeployment
-$OrchestratorModel  = Resolve-Setting 'OrchestratorModel'  $OrchestratorModel
-$ExecutorModel      = Resolve-Setting 'ExecutorModel'      $ExecutorModel
 
 # --------------------------------------------------------------------------------------------
 # Script d'initialisation de la machine (cloud-init)
