@@ -701,6 +701,17 @@ Supprime l'instance et son disque, le groupe de sécurité, le rôle IAM, le bud
 | `-OrchestratorModel` | `azure/claude-opus-5-5` | modèle de l'agent orchestrateur (mémorisé) |
 | `-ExecutorModel` | `azure-deepseek/<déploiement>#high` | modèle de l'agent exécutant (mémorisé) |
 
+## Validation statique
+
+Les scripts Bash imbriqués dans `DevBox.ps1` sont extraits et rendus par `tests/validate_static.py`, puis vérifiés avec `bash -n`. Le validateur contrôle aussi la limite de 16 Ko du `user-data`, les placeholders, les règles OpenCode, le JSON de la politique IAM et deux scénarios isolés du ménage Git (simulation sans suppression, puis suppression d'un worktree propre jetable).
+
+```bash
+python3 tests/validate_static.py
+python3 tests/validate_static.py --shellcheck  # si ShellCheck est installé
+```
+
+Le workflow [Validation statique](.github/workflows/static-validation.yml) exécute ces contrôles avec ShellCheck et le parser PowerShell sur chaque push et pull request. Il lance aussi PSScriptAnalyzer (sévérité `Error`) lorsque le module peut être installé ; son indisponibilité est signalée sans masquer les autres contrôles. Lors de l'ajout d'un placeholder dans un script embarqué, ajoute sa valeur de test dans `render_user_data` ou `render_opencode_setup` afin que le rendu reste vérifiable. Ces contrôles statiques ne remplacent pas un test PowerShell, AWS ou OpenCode sur une VM.
+
 ## Licence
 
 [MIT](LICENSE)

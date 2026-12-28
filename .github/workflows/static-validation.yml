@@ -1,0 +1,47 @@
+name: Validation statique
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer ShellCheck
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+      - name: Valider les scripts et les politiques
+        run: python3 tests/validate_static.py --shellcheck
+      - name: Parser PowerShell
+        shell: pwsh
+        run: |
+          $path = (Resolve-Path './DevBox.ps1').Path
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host $_.Message }
+            exit 1
+          }
+      - name: Analyser PowerShell si PSScriptAnalyzer est disponible
+        shell: pwsh
+        run: |
+          $module = Get-Module -ListAvailable -Name PSScriptAnalyzer | Select-Object -First 1
+          if ($null -eq $module) {
+            try {
+              Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force -SkipPublisherCheck -ErrorAction Stop
+            } catch {
+              Write-Warning "PSScriptAnalyzer indisponible : $($_.Exception.Message)"
+              exit 0
+            }
+          }
+          Import-Module -Name PSScriptAnalyzer -ErrorAction Stop
+          $findings = @(Invoke-ScriptAnalyzer -Path './DevBox.ps1' -Severity Error)
+          if ($findings.Count -gt 0) {
+            $findings | ForEach-Object { Write-Host "$($_.RuleName): $($_.Message) ($($_.ScriptName):$($_.Line))" }
+            exit 1
+          }
