@@ -153,11 +153,6 @@ cd /tmp
 DCV_ARCHIVE='nice-dcv-ubuntu2404-x86_64.tgz'
 DCV_DIR='nice-dcv-2026.0-26285-ubuntu2404-x86_64'
 DCV_SHA256='13206d4b38cd8996d7332ccc92100ef14c6177f378808afbcd27b4baf33126a3'
-DCV_KEY_FPR='5B9EEBC864449701F6CE566A11B5C70A170C6114'
-wget -q -O NICE-GPG-KEY https://d1uj6qtbmh3dt5.cloudfront.net/NICE-GPG-KEY
-key_fpr=$(gpg --show-keys --with-colons NICE-GPG-KEY 2>/dev/null | awk -F: '$1 == "fpr" && !found { print $10; found=1 }')
-[ "$key_fpr" = "$DCV_KEY_FPR" ] || { echo 'Empreinte de la cle DCV inattendue' >&2; exit 1; }
-gpg --import NICE-GPG-KEY
 wget -q -O "$DCV_ARCHIVE" https://d1uj6qtbmh3dt5.cloudfront.net/nice-dcv-ubuntu2404-x86_64.tgz
 echo "$DCV_SHA256  $DCV_ARCHIVE" | sha256sum -c -
 tar -xzf "$DCV_ARCHIVE"

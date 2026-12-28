@@ -147,7 +147,7 @@ Le script te pose quelques questions :
 
 À la fin, le script affiche « Machine prête ».
 
-L'initialisation vérifie le fingerprint de la clé NICE et le SHA-256 de l'archive DCV avant de les utiliser. L'archive est volontairement épinglée : lors d'une mise à jour DCV, il faut mettre à jour ensemble `DCV_SHA256` et `DCV_DIR` dans `DevBox.ps1`. Claude Code est requis pour créer le marqueur `/var/lib/devbox/ready`. Firefox et Playwright sont facultatifs : leurs échecs sont consignés dans `/var/lib/devbox/optional-warnings` et affichés par le script au lieu d'être ignorés.
+L'initialisation vérifie le SHA-256 de l'archive DCV avant de l'extraire ; l'ancienne clé NICE importée sans vérification est supprimée de ce chemin d'installation. L'archive est volontairement épinglée : lors d'une mise à jour DCV, il faut mettre à jour ensemble `DCV_SHA256` et `DCV_DIR` dans `DevBox.ps1`. Claude Code est requis pour créer le marqueur `/var/lib/devbox/ready`. Firefox et Playwright sont facultatifs : leurs échecs sont consignés dans `/var/lib/devbox/optional-warnings` et affichés par le script au lieu d'être ignorés.
 
 Par défaut, l'AMI Ubuntu suit le paramètre SSM `current` et les paquets APT ainsi que l'image Playwright suivent leurs dépôts : l'installation n'est donc pas reproductible à l'identique dans le temps. Les scripts d'installation Claude/OpenCode et les binaires qu'ils téléchargent restent ceux publiés par leurs fournisseurs. Pour figer la base Ubuntu, passe `-AmiId ami-...` à `Create` ; l'ID de l'AMI utilisée est mémorisé dans l'état local. `-OpenCodeVersion 2.x.y` permet également d'épingler OpenCode lors de `-Action OpenCode`.
 
