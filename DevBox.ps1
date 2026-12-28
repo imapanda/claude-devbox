@@ -93,6 +93,7 @@ $BudgetName     = "$Name-ec2"
 $DcvLocalPort   = 18443
 $OpenCodePort   = 49374   # port par defaut du serveur OpenCode 2 sur la VM
 $RepoDir        = $PSScriptRoot
+$ManagedByTag   = 'DevBox'
 
 New-Item -ItemType Directory -Force -Path $StateDir, $TmpDir, $SshDir | Out-Null
 
@@ -634,6 +635,16 @@ function Connect-AwsAccount([switch]$ConfirmAccount) {
 # --------------------------------------------------------------------------------------------
 # Briques de creation
 # --------------------------------------------------------------------------------------------
+function Assert-DevBoxTags($Tags, [string]$Resource) {
+    $tags = @($Tags | Where-Object { $_ })
+    $project = @($tags | Where-Object { $_.Key -eq 'Project' } | Select-Object -First 1)
+    $managedBy = @($tags | Where-Object { $_.Key -eq 'ManagedBy' } | Select-Object -First 1)
+    if ($project.Count -ne 1 -or $project[0].Value -ne $Name -or
+        $managedBy.Count -ne 1 -or $managedBy[0].Value -ne $ManagedByTag) {
+        throw "$Resource ne porte pas les tags Project=$Name et ManagedBy=$ManagedByTag. Ressource refusee pour eviter d'adopter ou de supprimer une ressource etrangere."
+    }
+}
+
 function Get-InstanceState([string]$Id) {
     $s = Invoke-Aws -Arguments @('ec2', 'describe-instances', '--instance-ids', $Id,
         '--query', 'Reservations[0].Instances[0].State.Name', '--output', 'text') -Raw -AllowFail
@@ -689,7 +700,8 @@ function Initialize-Iam {
         }
         Invoke-Aws -Arguments @('iam', 'create-role', '--role-name', $RoleName,
             '--assume-role-policy-document', (Write-TempJson 'trust.json' $trust),
-            '--description', 'DevBox - SSM et licence DCV', '--tags', "Key=Project,Value=$Name") | Out-Null
+            '--description', 'DevBox - SSM et licence DCV',
+            '--tags', "Key=Project,Value=$Name", "Key=ManagedBy,Value=$ManagedByTag") | Out-Null
         Invoke-Aws -Arguments @('iam', 'attach-role-policy', '--role-name', $RoleName,
             '--policy-arn', 'arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore') | Out-Null
         $dcv = @{
@@ -700,30 +712,48 @@ function Initialize-Iam {
             '--policy-name', 'dcv-license', '--policy-document', (Write-TempJson 'dcv.json' $dcv)) | Out-Null
         Write-Ok "Role $RoleName cree"
     }
-    else { Write-Ok "Role $RoleName deja present" }
+    else {
+        Assert-DevBoxTags $role.Role.Tags "Role IAM $RoleName"
+        Write-Ok "Role $RoleName deja present et verifie"
+    }
 
     $profileInfo = Invoke-Aws -Arguments @('iam', 'get-instance-profile', '--instance-profile-name', $RoleName) -AllowFail
     if (-not $profileInfo) {
-        Invoke-Aws -Arguments @('iam', 'create-instance-profile', '--instance-profile-name', $RoleName) | Out-Null
+        Invoke-Aws -Arguments @('iam', 'create-instance-profile', '--instance-profile-name', $RoleName,
+            '--tags', "Key=Project,Value=$Name", "Key=ManagedBy,Value=$ManagedByTag") | Out-Null
         Invoke-Aws -Arguments @('iam', 'add-role-to-instance-profile', '--instance-profile-name', $RoleName, '--role-name', $RoleName) | Out-Null
         Write-Info 'Attente de la propagation IAM (15 s)...'
         Start-Sleep -Seconds 15
+    }
+    else {
+        Assert-DevBoxTags $profileInfo.InstanceProfile.Tags "Profil IAM $RoleName"
+        $profileRoles = @($profileInfo.InstanceProfile.Roles)
+        if ($profileRoles.Count -ne 1 -or $profileRoles[0].RoleName -ne $RoleName) {
+            throw "Profil IAM $RoleName associe a un role inattendu."
+        }
+        Write-Ok "Profil IAM $RoleName deja present et verifie"
     }
 }
 
 function Initialize-SecurityGroup([string]$VpcId) {
     Write-Step 'Groupe de securite'
+    $query = 'SecurityGroups[0].{Id:GroupId,Tags:Tags,Ingress:IpPermissions}'
     $sg = Invoke-Aws -Arguments @('ec2', 'describe-security-groups',
-        '--filters', "Name=vpc-id,Values=$VpcId", "Name=group-name,Values=$SgName",
-        '--query', 'SecurityGroups[0].GroupId', '--output', 'text') -Raw
-    if (-not $sg -or $sg -eq 'None') {
-        $sg = Invoke-Aws -Arguments @('ec2', 'create-security-group', '--group-name', $SgName,
+        '--filters', "Name=vpc-id,Values=$VpcId", "Name=group-name,Values=$SgName", '--query', $query)
+    if (-not $sg) {
+        $sgId = Invoke-Aws -Arguments @('ec2', 'create-security-group', '--group-name', $SgName,
             '--description', 'DevBox - aucun port entrant, acces via SSM', '--vpc-id', $VpcId,
             '--query', 'GroupId', '--output', 'text') -Raw
-        Invoke-Aws -Arguments @('ec2', 'create-tags', '--resources', $sg, '--tags', "Key=Project,Value=$Name") | Out-Null
+        Invoke-Aws -Arguments @('ec2', 'create-tags', '--resources', $sgId, '--tags',
+            "Key=Project,Value=$Name", "Key=ManagedBy,Value=$ManagedByTag") | Out-Null
+        $sg = Invoke-Aws -Arguments @('ec2', 'describe-security-groups',
+            '--filters', "Name=vpc-id,Values=$VpcId", "Name=group-name,Values=$SgName", '--query', $query)
     }
-    Write-Ok "$sg : aucune regle entrante"
-    return $sg
+    Assert-DevBoxTags $sg.Tags "Groupe de securite $($sg.Id)"
+    $ingress = @($sg.Ingress | Where-Object { $_ })
+    if ($ingress.Count -gt 0) { throw "Groupe de securite $($sg.Id) : des regles entrantes existent. Supprime-les avant de reutiliser ce groupe." }
+    Write-Ok "$($sg.Id) : proprietaire verifie, aucune regle entrante"
+    return [string]$sg.Id
 }
 
 function Initialize-SshKey {
@@ -927,7 +957,8 @@ function New-DevBox {
         DeviceName = '/dev/sda1'
         Ebs = @{ VolumeSize = $DiskGb; VolumeType = 'gp3'; Iops = 3000; Throughput = $DiskThroughput; Encrypted = $true; DeleteOnTermination = $true }
     })
-    $tagList = @(@{ Key = 'Name'; Value = $Name }, @{ Key = 'Project'; Value = $Name })
+    $tagList = @(@{ Key = 'Name'; Value = $Name }, @{ Key = 'Project'; Value = $Name },
+        @{ Key = 'ManagedBy'; Value = $ManagedByTag })
     $tags = @(@{ ResourceType = 'instance'; Tags = $tagList }, @{ ResourceType = 'volume'; Tags = $tagList })
     $runArgs = @('ec2', 'run-instances',
         '--image-id', "resolve:ssm:$UbuntuAmiParam",
@@ -1029,9 +1060,10 @@ function Start-DevBox([switch]$Quiet, [switch]$NoSsh) {
 function Find-DevBoxInstance {
     $list = @(Invoke-Aws -Arguments @('ec2', 'describe-instances',
         '--filters', "Name=tag:Name,Values=$Name", 'Name=instance-state-name,Values=pending,running,stopping,stopped',
-        '--query', 'Reservations[].Instances[].{Id:InstanceId,Type:InstanceType,Az:Placement.AvailabilityZone,Sg:SecurityGroups[0].GroupId,State:State.Name}'))
+        '--query', 'Reservations[].Instances[].{Id:InstanceId,Type:InstanceType,Az:Placement.AvailabilityZone,Sg:SecurityGroups[0].GroupId,State:State.Name,Tags:Tags}'))
     if ($list.Count -eq 0) { throw "Aucune VM '$Name' dans ce compte ($Region). Cree-la avec -Action Create, ou verifie -Name et -Region." }
     if ($list.Count -gt 1) { throw "Plusieurs VM nommees '$Name' : $(@($list | ForEach-Object { $_.Id }) -join ', ')." }
+    Assert-DevBoxTags $list[0].Tags "Instance $($list[0].Id)"
     return $list[0]
 }
 
@@ -1539,6 +1571,21 @@ function Remove-DevBox {
     Write-Warning "Suppression definitive de $id et de son disque. Le code non pousse sur Git sera perdu."
     $confirm = Read-Host 'Tape SUPPRIMER pour confirmer'
     if ($confirm -ne 'SUPPRIMER') { Write-Info 'Annule.'; return }
+
+    $instance = Invoke-Aws -Arguments @('ec2', 'describe-instances', '--filters', "Name=instance-id,Values=$id",
+        '--query', 'Reservations[].Instances[].{Id:InstanceId,Tags:Tags}')
+    $instances = @($instance | Where-Object { $_ })
+    if ($instances.Count -gt 0) { Assert-DevBoxTags $instances[0].Tags "Instance $id" }
+    if ($State.SecurityGroupId) {
+        $sg = Invoke-Aws -Arguments @('ec2', 'describe-security-groups', '--filters', "Name=group-id,Values=$($State.SecurityGroupId)",
+            '--query', 'SecurityGroups[].{Id:GroupId,Tags:Tags}')
+        $groups = @($sg | Where-Object { $_ })
+        if ($groups.Count -gt 0) { Assert-DevBoxTags $groups[0].Tags "Groupe de securite $($State.SecurityGroupId)" }
+    }
+    $role = Invoke-Aws -Arguments @('iam', 'get-role', '--role-name', $RoleName) -AllowFail
+    if ($role) { Assert-DevBoxTags $role.Role.Tags "Role IAM $RoleName" }
+    $profile = Invoke-Aws -Arguments @('iam', 'get-instance-profile', '--instance-profile-name', $RoleName) -AllowFail
+    if ($profile) { Assert-DevBoxTags $profile.InstanceProfile.Tags "Profil IAM $RoleName" }
 
     Write-Step 'Suppression de la machine'
     Invoke-Aws -Arguments @('ec2', 'terminate-instances', '--instance-ids', $id) -AllowFail | Out-Null
