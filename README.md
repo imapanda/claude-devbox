@@ -100,7 +100,7 @@ cat > devbox-policy.json <<EOF
     { "Sid": "RoleDevbox", "Effect": "Allow",
       "Action": ["iam:GetRole", "iam:CreateRole", "iam:DeleteRole", "iam:TagRole",
                  "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy",
-                 "iam:PassRole", "iam:GetInstanceProfile", "iam:CreateInstanceProfile",
+                 "iam:PassRole", "iam:GetInstanceProfile", "iam:CreateInstanceProfile", "iam:TagInstanceProfile",
                  "iam:DeleteInstanceProfile", "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile"],
       "Resource": ["arn:aws:iam::${ACCOUNT}:role/*-ec2-role", "arn:aws:iam::${ACCOUNT}:instance-profile/*-ec2-role"] },
     { "Sid": "Alias", "Effect": "Allow", "Action": "iam:ListAccountAliases", "Resource": "*" }
