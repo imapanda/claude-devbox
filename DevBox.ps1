@@ -56,6 +56,8 @@ param(
     [ValidatePattern('^\d{12}$')]
     [string]$AccountId,
     [string]$Region = 'eu-west-1',
+    [ValidatePattern('^ami-[0-9a-fA-F]{8,17}$')]
+    [string]$AmiId,
     [string]$InstanceType = 'm8a.2xlarge',
     [string[]]$FutureTypes = @('c8a.4xlarge', 'm8a.4xlarge'),
     [int]$DiskGb = 100,
@@ -71,7 +73,9 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]*$')]
     [string]$DeepSeekDeployment,
     [string]$OrchestratorModel = 'azure/claude-opus-5-5',
-    [string]$ExecutorModel
+    [string]$ExecutorModel,
+    [ValidatePattern('^v?2\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$')]
+    [string]$OpenCodeVersion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -102,7 +106,7 @@ if (Test-Path $StatePath) { $State = Get-Content $StatePath -Raw | ConvertFrom-J
 # Un parametre non fourni reprend la valeur memorisee. On n'affecte la variable que si l'etat
 # en donne une : une variable de parametre garde ses [ValidatePattern] et toute affectation est
 # revalidee, si bien qu'y remettre une chaine vide ferait echouer le script.
-foreach ($key in 'AwsProfile', 'AccountId', 'Region', 'DeepSeekResource', 'DeepSeekDeployment', 'OrchestratorModel', 'ExecutorModel') {
+foreach ($key in 'AwsProfile', 'AccountId', 'Region', 'AmiId', 'DeepSeekResource', 'DeepSeekDeployment', 'OrchestratorModel', 'ExecutorModel', 'OpenCodeVersion') {
     if ($Bound.ContainsKey($key)) { continue }
     if ($State -and ($State.PSObject.Properties.Name -contains $key) -and $State.$key) {
         Set-Variable -Name $key -Value $State.$key
@@ -146,11 +150,13 @@ systemctl set-default multi-user.target
 
 # Amazon DCV : serveur, client web, serveur X virtuel
 cd /tmp
-wget -q https://d1uj6qtbmh3dt5.cloudfront.net/NICE-GPG-KEY
-gpg --import NICE-GPG-KEY || true
-wget -q https://d1uj6qtbmh3dt5.cloudfront.net/nice-dcv-ubuntu2404-x86_64.tgz
-tar -xzf nice-dcv-ubuntu2404-x86_64.tgz
-cd nice-dcv-*-ubuntu2404-x86_64
+DCV_ARCHIVE='nice-dcv-ubuntu2404-x86_64.tgz'
+DCV_DIR='nice-dcv-2026.0-26285-ubuntu2404-x86_64'
+DCV_SHA256='13206d4b38cd8996d7332ccc92100ef14c6177f378808afbcd27b4baf33126a3'
+wget -q -O "$DCV_ARCHIVE" https://d1uj6qtbmh3dt5.cloudfront.net/nice-dcv-ubuntu2404-x86_64.tgz
+echo "$DCV_SHA256  $DCV_ARCHIVE" | sha256sum -c -
+tar -xzf "$DCV_ARCHIVE"
+cd "$DCV_DIR"
 $APT install ./nice-dcv-server_*.deb ./nice-dcv-web-viewer_*.deb ./nice-xdcv_*.deb
 usermod -aG video dcv
 cd /
@@ -445,13 +451,28 @@ systemctl enable --now devbox-menage.timer
 # <<< menage
 
 # Navigateur dans le bureau (facultatif)
-snap install firefox || true
+OPTIONAL_WARNINGS=/var/lib/devbox/optional-warnings
+: > "$OPTIONAL_WARNINGS"
+optional() {
+  local label="$1"
+  shift
+  if ! "$@"; then
+    echo "$label" >> "$OPTIONAL_WARNINGS"
+    echo "WARNING: $label" >&2
+  fi
+  return 0
+}
+optional 'Firefox non installe' snap install firefox
 
-# Claude Code en ligne de commande + navigateur Playwright utilisable par Claude (facultatif)
-sudo -u ubuntu -H bash -c 'curl -fsSL https://claude.ai/install.sh | bash' || true
-docker pull mcr.microsoft.com/playwright/mcp || true
-sudo -u ubuntu -H /home/ubuntu/.local/bin/claude mcp add --scope user playwright -- \
-  docker run -i --rm --init --network host mcr.microsoft.com/playwright/mcp || true
+# Claude Code en ligne de commande (requis) + navigateur Playwright (facultatif)
+claude_installer=/tmp/claude-install.sh
+curl -fsSL https://claude.ai/install.sh -o "$claude_installer"
+chmod 644 "$claude_installer"
+sudo -u ubuntu -H bash "$claude_installer"
+rm -f "$claude_installer"
+optional 'Image Playwright non telechargee' docker pull mcr.microsoft.com/playwright/mcp
+optional 'Configuration MCP Playwright non ajoutee' sudo -u ubuntu -H /home/ubuntu/.local/bin/claude mcp add --scope user playwright -- \
+  docker run -i --rm --init --network host mcr.microsoft.com/playwright/mcp
 
 # Consignes globales pour Claude : la VM est partagee entre plusieurs sessions
 if [ ! -f /home/ubuntu/.claude/CLAUDE.md ]; then
@@ -467,7 +488,11 @@ fi
 
 mkdir -p /var/lib/devbox
 touch /var/lib/devbox/ready
-echo "DevBox prete"
+if [ -s "$OPTIONAL_WARNINGS" ]; then
+  echo "DevBox prete avec des composants facultatifs en echec"
+else
+  echo "DevBox prete"
+fi
 '@
 
 # --------------------------------------------------------------------------------------------
@@ -929,8 +954,9 @@ function New-DevBox {
     })
     $tagList = @(@{ Key = 'Name'; Value = $Name }, @{ Key = 'Project'; Value = $Name })
     $tags = @(@{ ResourceType = 'instance'; Tags = $tagList }, @{ ResourceType = 'volume'; Tags = $tagList })
+    $imageId = if ($AmiId) { $AmiId } else { "resolve:ssm:$UbuntuAmiParam" }
     $runArgs = @('ec2', 'run-instances',
-        '--image-id', "resolve:ssm:$UbuntuAmiParam",
+        '--image-id', $imageId,
         '--instance-type', $InstanceType,
         '--subnet-id', $net.SubnetId,
         '--security-group-ids', $sgId,
@@ -954,7 +980,8 @@ function New-DevBox {
         }
     }
     $instanceId = [string]$instance.Instances[0].InstanceId
-    Save-State @{ AwsProfile = $AwsProfile; AccountId = $account; Region = $Region; InstanceId = $instanceId
+    $savedAmiId = if ($instance.Instances[0].ImageId) { [string]$instance.Instances[0].ImageId } else { $AmiId }
+    Save-State @{ AwsProfile = $AwsProfile; AccountId = $account; Region = $Region; InstanceId = $instanceId; AmiId = $savedAmiId
                   InstanceType = $InstanceType; Az = $net.Az; SecurityGroupId = $sgId; CreatedAt = (Get-Date).ToString('s') }
     Write-Ok "Instance $instanceId lancee en $($net.Az)"
 
@@ -973,7 +1000,10 @@ function New-DevBox {
         & ssh $Name 'sudo tail -n 40 /var/log/devbox-init.log'
         throw "Corrige puis consulte /var/log/devbox-init.log sur la machine (ssh $Name)."
     }
-    Write-Ok 'Logiciels installes'
+    $optionalWarnings = @(& ssh $Name 'cat /var/lib/devbox/optional-warnings')
+    if ($LASTEXITCODE -ne 0) { throw 'Lecture des avertissements d installation impossible sur la VM.' }
+    if ($optionalWarnings) { Write-Warning "Composants facultatifs en echec : $($optionalWarnings -join '; ')" }
+    Write-Ok 'Logiciels requis installes'
 
     & ssh $Name 'test -f /var/run/reboot-required'
     if ($LASTEXITCODE -eq 0) {
@@ -1381,15 +1411,23 @@ function Open-OpenCode {
     $setup = @'
 set -e
 export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
-cur=$(opencode --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
-case "$cur" in
-  2.*) ;;
-  *) echo "Installation d'OpenCode 2 sur la VM..." >&2
-     curl -fsSL https://opencode.ai/v2/install | bash >/dev/null ;;
-esac
+OPENCODE_VERSION='__OPENCODE_VERSION__'
+installer=$(mktemp)
+curl -fsSL https://opencode.ai/v2/install -o "$installer"
+if [ -n "$OPENCODE_VERSION" ]; then
+  bash "$installer" --version "$OPENCODE_VERSION" >/dev/null
+else
+  bash "$installer" >/dev/null
+fi
+rm -f "$installer"
 OC="$HOME/.opencode/bin/opencode"
 [ -x "$OC" ] || OC=$(command -v opencode || true)
 if [ -z "$OC" ]; then echo "opencode introuvable apres installation" >&2; exit 1; fi
+cur=$("$OC" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+case "$cur" in
+  2.*) ;;
+  *) echo "OpenCode 2 requis (version detectee : ${cur:-inconnue})" >&2; exit 1 ;;
+esac
 CFG="$HOME/.config/opencode"
 mkdir -p "$HOME/projets" "$CFG/agents"
 if [ ! -f "$CFG/AGENTS.md" ] && [ -f "$HOME/.claude/CLAUDE.md" ]; then
@@ -1450,6 +1488,7 @@ echo "SETUP_OK"
 '@
     $setup = ($setup -replace "`r", '').Replace('__PORT__', [string]$OpenCodePort)
     $setup = $setup.Replace('__DS_RES__', [string]$DeepSeekResource).Replace('__DS_DEP__', [string]$DeepSeekDeployment)
+    $setup = $setup.Replace('__OPENCODE_VERSION__', [string]$OpenCodeVersion)
     $setup = $setup.Replace('__ORCH_B64__', $orchB64).Replace('__EXEC_B64__', $execB64)
     $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($setup))
     $log = Join-Path $TmpDir 'ssh-opencode.log'
@@ -1497,6 +1536,8 @@ echo "SETUP_OK"
         if ($Bound.ContainsKey('ExecutorModel')) { $models.ExecutorModel = $ExecutorModel }
         if ($models.Count) { Save-State $models }
     }
+
+    if ($Bound.ContainsKey('OpenCodeVersion')) { Save-State @{ OpenCodeVersion = $OpenCodeVersion } }
 
     Write-Host @"
 
