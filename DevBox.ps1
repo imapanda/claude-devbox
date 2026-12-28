@@ -1081,21 +1081,15 @@ function Stop-DevBox {
     if ($s -eq 'stopped') { Write-Ok 'Machine deja arretee'; return }
     Write-Step 'Arret de la machine'
     Invoke-Aws -Arguments @('ec2', 'stop-instances', '--instance-ids', $id) | Out-Null
-    # Un systeme fige ignore l'arret normal : on force au bout de 3 minutes.
-    $forceAt = (Get-Date).AddSeconds(180)
     $deadline = (Get-Date).AddSeconds(900)
-    $forced = $false
     while ((Get-Date) -lt $deadline) {
         if ((Get-InstanceState $id) -eq 'stopped') { break }
-        if (-not $forced -and (Get-Date) -ge $forceAt) {
-            Write-Info "Pas d'arret apres 3 min (systeme fige ?) : arret force."
-            Invoke-Aws -Arguments @('ec2', 'stop-instances', '--instance-ids', $id, '--force') | Out-Null
-            $forced = $true
-        }
         Start-Sleep -Seconds 10
     }
     $final = Get-InstanceState $id
-    if ($final -ne 'stopped') { throw "La VM n'est pas arretee (etat AWS : $final). Relance -Action Stop ou verifie dans la console AWS." }
+    if ($final -ne 'stopped') {
+        throw "La VM n'est pas arretee apres 15 min (etat AWS : $final). Aucun arret force n'a ete effectue. Verifie son etat dans la console AWS et sauvegarde ton travail avant toute intervention manuelle."
+    }
     Write-Ok "Etat confirme par AWS : $final. Seul le disque reste facture."
 }
 
