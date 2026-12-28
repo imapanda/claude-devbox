@@ -146,10 +146,11 @@ cat > devbox-policy.json <<EOF
       "Resource": "arn:aws:ec2:${REGION}:${ACCOUNT}:instance/*",
       "Condition": { "StringEquals": { "ssm:resourceTag/Project": "${DEVBOX_NAME}" } } },
     { "Sid": "SsmSessionChannels", "Effect": "Allow",
-      "Action": ["ssm:ResumeSession", "ssm:TerminateSession",
-                 "ssmmessages:CreateDataChannel", "ssmmessages:OpenDataChannel",
-                 "ssmmessages:CreateControlChannel", "ssmmessages:OpenControlChannel"],
+      "Action": ["ssm:ResumeSession", "ssm:TerminateSession", "ssmmessages:OpenDataChannel"],
       "Resource": "arn:aws:ssm:${REGION}:${ACCOUNT}:session/*" },
+    { "Sid": "SsmMessageChannels", "Effect": "Allow",
+      "Action": ["ssmmessages:CreateDataChannel", "ssmmessages:CreateControlChannel", "ssmmessages:OpenControlChannel"],
+      "Resource": "*" },
     { "Sid": "SsmDocuments", "Effect": "Allow",
       "Action": ["ssm:SendCommand", "ssm:StartSession"],
       "Resource": ["arn:aws:ssm:${REGION}:${ACCOUNT}:document/AWS-RunShellScript",
@@ -168,7 +169,7 @@ cat > devbox-policy.json <<EOF
       "Condition": { "StringEquals": { "iam:PassedToService": "ec2.amazonaws.com" } } },
     { "Sid": "IamInstanceProfileDevbox", "Effect": "Allow",
       "Action": ["iam:GetInstanceProfile", "iam:CreateInstanceProfile", "iam:DeleteInstanceProfile",
-                 "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile"],
+                 "iam:TagInstanceProfile", "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile"],
       "Resource": ["arn:aws:iam::${ACCOUNT}:instance-profile/${DEVBOX_NAME}-ec2-role",
                    "arn:aws:iam::${ACCOUNT}:role/${DEVBOX_NAME}-ec2-role"] },
     { "Sid": "BudgetDevbox", "Effect": "Allow",
@@ -187,7 +188,7 @@ aws iam create-access-key --user-name devbox-cli --query 'AccessKey.[AccessKeyId
 rm devbox-policy.json
 ```
 
-Adapte `REGION` et `DEVBOX_NAME` si tu utilises `-Region` ou `-Name` avec d'autres valeurs. Les statements `Ec2Read`, `SsmRead`, `Ec2DefaultVpcCreate`, `CostRead` et `AccountRead` conservent `Resource: "*"` parce que ces APIs ne permettent pas de restreindre la ressource ; les actions y sont néanmoins explicites. Les actions de cycle de vie EC2 et SSM sont limitées aux ressources portant le tag `Project` correspondant.
+Adapte `REGION` et `DEVBOX_NAME` si tu utilises `-Region` ou `-Name` avec d'autres valeurs. Les statements `Ec2Read`, `SsmRead`, `SsmMessageChannels`, `Ec2DefaultVpcCreate`, `CostRead` et `AccountRead` conservent `Resource: "*"` parce que ces APIs ne permettent pas de restreindre la ressource ; les actions y sont néanmoins explicites. `SsmSessionChannels` reste limité aux ARN de session, et les actions de cycle de vie EC2 et SSM sont limitées aux ressources portant le tag `Project` correspondant. `iam:TagInstanceProfile` est inclus pour permettre la création et la migration de profils portant les tags DevBox.
 
 La dernière commande affiche la **clé d'accès** et son **secret**. Le secret n'est montré qu'une fois : garde-le pour l'étape 4 et ne le partage avec personne.
 
