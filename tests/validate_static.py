@@ -48,10 +48,10 @@ def here_string(source, variable):
     return matches[0].group(1)
 
 
-def replace_placeholders(text, replacements):
+def replace_placeholders(text, replacements, allowed=()):
     for name, value in replacements.items():
         text = text.replace(f'__{name}__', value)
-    leftovers = sorted(set(re.findall(r'__[A-Z][A-Z0-9_]*__', text)))
+    leftovers = sorted(set(re.findall(r'__[A-Z][A-Z0-9_]*__', text)) - set(allowed))
     if leftovers:
         raise ValidationFailure(f"Placeholders non résolus : {', '.join(leftovers)}")
     return text
@@ -85,6 +85,7 @@ def render_opencode_setup(source):
             'ORCH_B64': agent_base64('orchestrateur'),
             'EXEC_B64': agent_base64('executant'),
         },
+        allowed={'__MODEL__'},
     )
 
 
