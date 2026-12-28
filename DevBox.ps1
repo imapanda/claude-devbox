@@ -481,6 +481,7 @@ function Invoke-Aws {
     param(
         [Parameter(Mandatory)][string[]]$Arguments,
         [switch]$AllowFail,
+        [switch]$AllowNotFound,
         [switch]$Raw,
         [switch]$NoProfile,
         [switch]$NoRegion,
@@ -502,9 +503,12 @@ function Invoke-Aws {
 
     $stdout = ($out | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) -join "`n"
     $stderr = ($out | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } |
-        ForEach-Object { $_.Exception.Message } | Where-Object { $_ -match '\S' }) -join "`n"
+        ForEach-Object { if ($_.Exception.Message) { $_.Exception.Message } else { $_.ToString() } } |
+        Where-Object { $_ -match '\S' }) -join "`n"
     if ($code -ne 0) {
         if ($AllowFail) { return $null }
+        if (-not $stderr) { $stderr = $stdout }
+        if ($AllowNotFound -and $stderr -match 'NotFound|NoSuchEntity|InvalidInstanceID\.NotFound|InvalidGroup\.NotFound|InvalidParameterValue.*not found') { return $null }
         throw "aws $($Arguments[0..1] -join ' ') a echoue (code $code) : $($stderr.Trim())"
     }
     if ($Raw) { return $stdout.Trim() }
@@ -1541,30 +1545,48 @@ function Remove-DevBox {
     if ($confirm -ne 'SUPPRIMER') { Write-Info 'Annule.'; return }
 
     Write-Step 'Suppression de la machine'
-    Invoke-Aws -Arguments @('ec2', 'terminate-instances', '--instance-ids', $id) -AllowFail | Out-Null
-    Invoke-Aws -Arguments @('ec2', 'wait', 'instance-terminated', '--instance-ids', $id) -Raw -AllowFail | Out-Null
-    Write-Ok "Instance $id supprimee"
+    Invoke-Aws -Arguments @('ec2', 'terminate-instances', '--instance-ids', $id) -AllowNotFound | Out-Null
+    Invoke-Aws -Arguments @('ec2', 'wait', 'instance-terminated', '--instance-ids', $id) -Raw -AllowNotFound | Out-Null
+    $instanceState = Invoke-Aws -Arguments @('ec2', 'describe-instances', '--instance-ids', $id,
+        '--query', 'Reservations[0].Instances[0].State.Name', '--output', 'text') -Raw -AllowNotFound
+    if ($instanceState -and $instanceState -notin @('terminated', 'None')) {
+        throw "Instance $id encore presente dans l'etat $instanceState : suppression incomplete."
+    }
+    Write-Ok "Instance $id supprimee ou deja absente"
 
     if ($State.SecurityGroupId) {
+        $sgDeleted = $false
         for ($i = 0; $i -lt 6; $i++) {
-            Invoke-Aws -Arguments @('ec2', 'delete-security-group', '--group-id', $State.SecurityGroupId) -Raw -AllowFail | Out-Null
-            $still = Invoke-Aws -Arguments @('ec2', 'describe-security-groups', '--group-ids', $State.SecurityGroupId) -AllowFail
-            if (-not $still) { break }
-            Start-Sleep -Seconds 10
+            try {
+                Invoke-Aws -Arguments @('ec2', 'delete-security-group', '--group-id', $State.SecurityGroupId) -Raw -AllowNotFound | Out-Null
+            }
+            catch {
+                if ($_.Exception.Message -notmatch 'DependencyViolation') { throw }
+            }
+            $still = Invoke-Aws -Arguments @('ec2', 'describe-security-groups', '--group-ids', $State.SecurityGroupId) -AllowNotFound
+            if (-not $still) { $sgDeleted = $true; break }
+            if ($i -lt 5) { Start-Sleep -Seconds 10 }
         }
-        Write-Ok 'Groupe de securite supprime'
+        if (-not $sgDeleted) { throw "Groupe de securite $($State.SecurityGroupId) encore present : suppression incomplete." }
+        Write-Ok 'Groupe de securite supprime ou deja absent'
     }
 
-    Invoke-Aws -Arguments @('iam', 'remove-role-from-instance-profile', '--instance-profile-name', $RoleName, '--role-name', $RoleName) -AllowFail | Out-Null
-    Invoke-Aws -Arguments @('iam', 'delete-instance-profile', '--instance-profile-name', $RoleName) -AllowFail | Out-Null
-    Invoke-Aws -Arguments @('iam', 'detach-role-policy', '--role-name', $RoleName, '--policy-arn', 'arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore') -AllowFail | Out-Null
-    Invoke-Aws -Arguments @('iam', 'delete-role-policy', '--role-name', $RoleName, '--policy-name', 'dcv-license') -AllowFail | Out-Null
-    Invoke-Aws -Arguments @('iam', 'delete-role', '--role-name', $RoleName) -AllowFail | Out-Null
-    Write-Ok 'Role IAM supprime'
+    Invoke-Aws -Arguments @('iam', 'remove-role-from-instance-profile', '--instance-profile-name', $RoleName, '--role-name', $RoleName) -AllowNotFound | Out-Null
+    Invoke-Aws -Arguments @('iam', 'delete-instance-profile', '--instance-profile-name', $RoleName) -AllowNotFound | Out-Null
+    Invoke-Aws -Arguments @('iam', 'detach-role-policy', '--role-name', $RoleName, '--policy-arn', 'arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore') -AllowNotFound | Out-Null
+    Invoke-Aws -Arguments @('iam', 'delete-role-policy', '--role-name', $RoleName, '--policy-name', 'dcv-license') -AllowNotFound | Out-Null
+    Invoke-Aws -Arguments @('iam', 'delete-role', '--role-name', $RoleName) -AllowNotFound | Out-Null
+    $role = Invoke-Aws -Arguments @('iam', 'get-role', '--role-name', $RoleName) -AllowNotFound
+    $profile = Invoke-Aws -Arguments @('iam', 'get-instance-profile', '--instance-profile-name', $RoleName) -AllowNotFound
+    if ($role -or $profile) { throw "Role ou profil IAM $RoleName encore present : suppression incomplete." }
+    Write-Ok 'Role IAM et profil supprimes ou deja absents'
 
-    Invoke-Aws -Arguments @('budgets', 'delete-budget', '--account-id', $AccountId, '--budget-name', $BudgetName) -RegionOverride 'us-east-1' -AllowFail | Out-Null
+    Invoke-Aws -Arguments @('budgets', 'delete-budget', '--account-id', $AccountId, '--budget-name', $BudgetName) -RegionOverride 'us-east-1' -AllowNotFound | Out-Null
+    $budget = Invoke-Aws -Arguments @('budgets', 'describe-budget', '--account-id', $AccountId, '--budget-name', $BudgetName) -RegionOverride 'us-east-1' -AllowNotFound
+    if ($budget) { throw "Budget $BudgetName encore present : suppression incomplete." }
+
     Remove-SshConfig
-    Remove-Item $StatePath -Force -ErrorAction SilentlyContinue
+    Remove-Item $StatePath -Force
     Write-Ok 'Budget, entree SSH et etat local supprimes (la cle SSH est conservee)'
 }
 

@@ -678,6 +678,8 @@ Ce que le script crée :
 
 Supprime l'instance et son disque, le groupe de sécurité, le rôle IAM, le budget, l'entrée SSH et l'état local. **Pousse ton code sur Git avant** : le disque est détruit. La clé SSH du PC et l'utilisateur IAM `devbox-cli` sont conservés.
 
+Les erreurs AWS ne sont plus ignorées : la terminaison de l'instance et la suppression des ressources sont vérifiées. Si une étape échoue, le script s'arrête avec une erreur et conserve l'état local pour permettre une nouvelle tentative ; des ressources déjà supprimées peuvent donc être signalées comme partiellement supprimées. Seules les ressources déjà absentes sont tolérées.
+
 ## Paramètres du script
 
 | Paramètre | Défaut | Rôle |
