@@ -89,21 +89,95 @@ Dans la console AWS, ouvre **CloudShell** (icône `>_` en haut de la page) et co
 
 ```bash
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+REGION=eu-west-1
+DEVBOX_NAME=devbox
 aws iam create-user --user-name devbox-cli
 
 cat > devbox-policy.json <<EOF
 {
   "Version": "2012-10-17",
   "Statement": [
-    { "Sid": "Ec2SsmBudgets", "Effect": "Allow",
-      "Action": ["ec2:*", "ssm:*", "budgets:*", "cloudwatch:GetMetricStatistics", "ce:GetCostAndUsage"], "Resource": "*" },
-    { "Sid": "RoleDevbox", "Effect": "Allow",
+    { "Sid": "Ec2Read", "Effect": "Allow",
+      "Action": ["ec2:DescribeInstances", "ec2:DescribeVpcs", "ec2:DescribeInstanceTypeOfferings",
+                 "ec2:DescribeSubnets", "ec2:DescribeSecurityGroups", "ec2:DescribeVolumes"],
+      "Resource": "*" },
+    { "Sid": "Ec2InstanceLifecycle", "Effect": "Allow",
+      "Action": ["ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances",
+                 "ec2:RebootInstances", "ec2:ModifyInstanceAttribute"],
+      "Resource": "arn:aws:ec2:${REGION}:${ACCOUNT}:instance/*",
+      "Condition": { "StringEquals": { "ec2:ResourceTag/Project": "${DEVBOX_NAME}" } } },
+    { "Sid": "Ec2SecurityGroupDelete", "Effect": "Allow",
+      "Action": ["ec2:DeleteSecurityGroup"],
+      "Resource": "arn:aws:ec2:${REGION}:${ACCOUNT}:security-group/*",
+      "Condition": { "StringEquals": { "ec2:ResourceTag/Project": "${DEVBOX_NAME}" } } },
+    { "Sid": "Ec2RunInstancesTaggable", "Effect": "Allow", "Action": ["ec2:RunInstances"],
+      "Resource": ["arn:aws:ec2:${REGION}:${ACCOUNT}:instance/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:volume/*"],
+      "Condition": { "StringEquals": { "aws:RequestTag/Project": "${DEVBOX_NAME}" } } },
+    { "Sid": "Ec2RunInstancesResources", "Effect": "Allow", "Action": ["ec2:RunInstances"],
+      "Resource": ["arn:aws:ec2:${REGION}::image/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:subnet/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:security-group/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:network-interface/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:elastic-gpu/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:capacity-reservation/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:dedicated-host/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:launch-template/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:placement-group/*"] },
+    { "Sid": "Ec2CreateTags", "Effect": "Allow", "Action": ["ec2:CreateTags"],
+      "Resource": ["arn:aws:ec2:${REGION}:${ACCOUNT}:instance/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:volume/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:security-group/*"],
+      "Condition": { "StringEquals": { "aws:RequestTag/Project": "${DEVBOX_NAME}" } } },
+    { "Sid": "Ec2NetworkCreate", "Effect": "Allow",
+      "Action": ["ec2:CreateSecurityGroup"],
+      "Resource": ["arn:aws:ec2:${REGION}:${ACCOUNT}:security-group/*",
+                   "arn:aws:ec2:${REGION}:${ACCOUNT}:vpc/*"] },
+    { "Sid": "Ec2DefaultVpcCreate", "Effect": "Allow",
+      "Action": ["ec2:CreateDefaultVpc"], "Resource": "*" },
+    { "Sid": "SsmRead", "Effect": "Allow",
+      "Action": ["ssm:DescribeInstanceInformation", "ssm:GetCommandInvocation"], "Resource": "*" },
+    { "Sid": "SsmAmiParameter", "Effect": "Allow",
+      "Action": ["ssm:GetParameter", "ssm:GetParameters"],
+      "Resource": ["arn:aws:ssm:${REGION}::parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id",
+                   "arn:aws:ssm:${REGION}:${ACCOUNT}:parameter/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"] },
+    { "Sid": "SsmInstanceAccess", "Effect": "Allow",
+      "Action": ["ssm:SendCommand", "ssm:StartSession"],
+      "Resource": "arn:aws:ec2:${REGION}:${ACCOUNT}:instance/*",
+      "Condition": { "StringEquals": { "ssm:resourceTag/Project": "${DEVBOX_NAME}" } } },
+    { "Sid": "SsmSessionChannels", "Effect": "Allow",
+      "Action": ["ssm:ResumeSession", "ssm:TerminateSession",
+                 "ssmmessages:CreateDataChannel", "ssmmessages:OpenDataChannel",
+                 "ssmmessages:CreateControlChannel", "ssmmessages:OpenControlChannel"],
+      "Resource": "arn:aws:ssm:${REGION}:${ACCOUNT}:session/*" },
+    { "Sid": "SsmDocuments", "Effect": "Allow",
+      "Action": ["ssm:SendCommand", "ssm:StartSession"],
+      "Resource": ["arn:aws:ssm:${REGION}:${ACCOUNT}:document/AWS-RunShellScript",
+                   "arn:aws:ssm:${REGION}::document/AWS-RunShellScript",
+                   "arn:aws:ssm:${REGION}:${ACCOUNT}:document/AWS-StartSSHSession",
+                   "arn:aws:ssm:${REGION}::document/AWS-StartSSHSession",
+                   "arn:aws:ssm:${REGION}:${ACCOUNT}:document/AWS-StartPortForwardingSession",
+                   "arn:aws:ssm:${REGION}::document/AWS-StartPortForwardingSession"] },
+    { "Sid": "IamRoleDevbox", "Effect": "Allow",
       "Action": ["iam:GetRole", "iam:CreateRole", "iam:DeleteRole", "iam:TagRole",
-                 "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy",
-                 "iam:PassRole", "iam:GetInstanceProfile", "iam:CreateInstanceProfile",
-                 "iam:DeleteInstanceProfile", "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile"],
-      "Resource": ["arn:aws:iam::${ACCOUNT}:role/*-ec2-role", "arn:aws:iam::${ACCOUNT}:instance-profile/*-ec2-role"] },
-    { "Sid": "Alias", "Effect": "Allow", "Action": "iam:ListAccountAliases", "Resource": "*" }
+                 "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy"],
+      "Resource": ["arn:aws:iam::${ACCOUNT}:role/${DEVBOX_NAME}-ec2-role",
+                   "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"] },
+    { "Sid": "IamPassRoleDevbox", "Effect": "Allow", "Action": ["iam:PassRole"],
+      "Resource": "arn:aws:iam::${ACCOUNT}:role/${DEVBOX_NAME}-ec2-role",
+      "Condition": { "StringEquals": { "iam:PassedToService": "ec2.amazonaws.com" } } },
+    { "Sid": "IamInstanceProfileDevbox", "Effect": "Allow",
+      "Action": ["iam:GetInstanceProfile", "iam:CreateInstanceProfile", "iam:DeleteInstanceProfile",
+                 "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile"],
+      "Resource": ["arn:aws:iam::${ACCOUNT}:instance-profile/${DEVBOX_NAME}-ec2-role",
+                   "arn:aws:iam::${ACCOUNT}:role/${DEVBOX_NAME}-ec2-role"] },
+    { "Sid": "BudgetDevbox", "Effect": "Allow",
+      "Action": ["budgets:ViewBudget", "budgets:ModifyBudget"],
+      "Resource": "arn:aws:budgets::${ACCOUNT}:budget/${DEVBOX_NAME}-ec2" },
+    { "Sid": "CostRead", "Effect": "Allow",
+      "Action": ["cloudwatch:GetMetricStatistics", "ce:GetCostAndUsage"], "Resource": "*" },
+    { "Sid": "AccountRead", "Effect": "Allow",
+      "Action": ["iam:ListAccountAliases", "sts:GetCallerIdentity"], "Resource": "*" }
   ]
 }
 EOF
@@ -112,6 +186,8 @@ aws iam put-user-policy --user-name devbox-cli --policy-name devbox --policy-doc
 aws iam create-access-key --user-name devbox-cli --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text
 rm devbox-policy.json
 ```
+
+Adapte `REGION` et `DEVBOX_NAME` si tu utilises `-Region` ou `-Name` avec d'autres valeurs. Les statements `Ec2Read`, `SsmRead`, `Ec2DefaultVpcCreate`, `CostRead` et `AccountRead` conservent `Resource: "*"` parce que ces APIs ne permettent pas de restreindre la ressource ; les actions y sont néanmoins explicites. Les actions de cycle de vie EC2 et SSM sont limitées aux ressources portant le tag `Project` correspondant.
 
 La dernière commande affiche la **clé d'accès** et son **secret**. Le secret n'est montré qu'une fois : garde-le pour l'étape 4 et ne le partage avec personne.
 
