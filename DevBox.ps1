@@ -1437,8 +1437,56 @@ EXEC_B64='__EXEC_B64__'
 if [ -n "$EXEC_B64" ]; then
   for a in orchestrateur executant; do
     f="$CFG/agents/$a.md"
-    if [ -f "$f" ]; then echo "AGENT_KEPT=$a"; continue; fi
-    if [ "$a" = orchestrateur ]; then b="$ORCH_B64"; else b="$EXEC_B64"; fi
+    if [ "$a" = orchestrateur ]; then
+      b="$ORCH_B64"
+      legacy='59243521a577b81040eb6fd9500a2b9e31133812fc9e71d5cb2e596ba0c7f978'
+    else
+      b="$EXEC_B64"
+      legacy='c0ea8c189510a49aac84bacedff5aee657c4031db1330658ce7397325bf804fd'
+    fi
+    if [ -f "$f" ]; then
+      normalized=$(sed -E 's/^model:.*/model: __MODEL__/' "$f" | sha256sum | awk '{print $1}')
+      if [ "$normalized" != "$legacy" ]; then
+        echo "AGENT_KEPT=$a"
+        continue
+      fi
+      new=$(mktemp)
+      updated=$(mktemp)
+      printf '%s' "$b" | base64 -d > "$new"
+      if awk -v template="$new" '
+        BEGIN {
+          while ((getline line < template) > 0) {
+            if (line ~ /^permissions:[[:space:]]*$/) inside=1
+            if (inside && line ~ /^---[[:space:]]*$/) break
+            if (inside) block=block line ORS
+          }
+          close(template)
+        }
+        /^permissions:[[:space:]]*$/ && !replaced {
+          printf "%s", block
+          replaced=1
+          skipping=1
+          next
+        }
+        skipping && /^---[[:space:]]*$/ {
+          print
+          skipping=0
+          next
+        }
+        skipping { next }
+        { print }
+        END { if (!replaced) exit 42 }
+      ' "$f" > "$updated"; then
+        backup="$f.before-permissions-$(date +%Y%m%d%H%M%S)-$$"
+        cp -p "$f" "$backup"
+        cp "$updated" "$f"
+        echo "AGENT_UPDATED=$a"
+      else
+        echo "AGENT_KEPT=$a"
+      fi
+      rm -f "$new" "$updated"
+      continue
+    fi
     printf '%s' "$b" | base64 -d > "$f"
     echo "AGENT_CREATED=$a"
   done
@@ -1486,10 +1534,12 @@ echo "SETUP_OK"
 
     if ($executor) {
         Write-Step 'Agents'
-        foreach ($m in [regex]::Matches($text, 'AGENT_(CREATED|KEPT)=(\w+)')) {
+        foreach ($m in [regex]::Matches($text, 'AGENT_(CREATED|KEPT|UPDATED)=(\w+)')) {
             $agent = $m.Groups[2].Value
-            if ($m.Groups[1].Value -eq 'CREATED') { Write-Ok "$agent cree" }
-            else { Write-Info "$agent deja present sur la VM, conserve (pour le recreer : supprime ~/.config/opencode/agents/$agent.md puis relance)" }
+            $status = $m.Groups[1].Value
+            if ($status -eq 'CREATED') { Write-Ok "$agent cree" }
+            elseif ($status -eq 'UPDATED') { Write-Ok "$agent permissions mises a jour ; ancienne version sauvegardee sur la VM" }
+            else { Write-Info "$agent personnalise ou deja a jour, conserve (pour le recreer : supprime ~/.config/opencode/agents/$agent.md puis relance)" }
         }
         Write-Info "Orchestrateur : $OrchestratorModel   Executant : $executor"
         $models = @{}

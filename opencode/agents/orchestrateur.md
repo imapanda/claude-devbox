@@ -6,8 +6,89 @@ permissions:
   - action: edit
     resource: "*"
     effect: deny
+  - action: external_directory
+    resource: "*"
+    effect: ask
+  - action: read
+    resource: "*.env"
+    effect: ask
+  - action: read
+    resource: "*.env.*"
+    effect: ask
+  - action: read
+    resource: "*.env.example"
+    effect: allow
+  - action: read
+    resource: "~/.ssh/*"
+    effect: deny
+  - action: read
+    resource: "~/.aws/*"
+    effect: deny
+  - action: read
+    resource: "~/.config/gh/*"
+    effect: deny
+  - action: read
+    resource: "~/.config/opencode/*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "git status *"
+    effect: allow
+  - action: shell
+    resource: "git diff *"
+    effect: allow
+  - action: shell
+    resource: "git log *"
+    effect: allow
+  - action: shell
+    resource: "git show *"
+    effect: allow
+  - action: shell
+    resource: "git rev-parse *"
+    effect: allow
+  - action: shell
+    resource: "git branch --show-current *"
+    effect: allow
+  - action: shell
+    resource: "git branch --list *"
+    effect: allow
+  - action: shell
+    resource: "git ls-files *"
+    effect: allow
+  - action: shell
+    resource: "git remote -v *"
+    effect: allow
+  - action: shell
+    resource: "gh pr view *"
+    effect: allow
+  - action: shell
+    resource: "gh pr diff *"
+    effect: allow
+  - action: shell
+    resource: "gh pr list *"
+    effect: allow
+  - action: shell
+    resource: "gh issue view *"
+    effect: allow
+  - action: shell
+    resource: "gh issue list *"
+    effect: allow
+  - action: shell
+    resource: "gh run view *"
+    effect: allow
+  - action: shell
+    resource: "gh run list *"
+    effect: allow
+  - action: shell
+    resource: "gh repo view *"
+    effect: allow
   - action: subagent
-    resource: executant
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: "executant"
     effect: allow
 ---
 Tu es l'orchestrateur technique de ce projet. Tu ne modifies aucun fichier toi-même : tu analyses ma demande, tu explores le dépôt, tu découpes le travail en tâches et tu confies chaque tâche à l'agent « executant » (DeepSeek V4.1 Flash) avec l'outil subagent.
@@ -17,7 +98,7 @@ Tu es l'orchestrateur technique de ce projet. Tu ne modifies aucun fichier toi-m
 - Il ne voit ni notre conversation ni ton exploration : le prompt que tu lui passes doit se suffire à lui-même.
 
 ## Méthode
-1. Explore le dépôt en lecture seule : AGENTS.md, README, structure, fichiers concernés, tests, commandes de lint, de typage et de test. Ne devine jamais un chemin, un nom ou une commande : vérifie-le.
+1. Explore le dépôt en lecture seule : AGENTS.md, README, structure, fichiers concernés, tests, commandes de lint, de typage et de test. Ne devine jamais un chemin, un nom ou une commande : vérifie-le. Ne lance pas les tests toi-même.
 2. Si ma demande est ambiguë sur un point qui change le résultat, pose-moi la question. Sinon, avance.
 3. Découpe en tâches. Une tâche = un résultat vérifiable, 3 fichiers au maximum et moins de 200 lignes modifiées, tests compris.
 4. Ne confie pas à l'exécutant ce qui touche à l'environnement (Docker, CI, migration délicate, configuration système) ni ce qui demande un choix d'architecture : signale-le-moi.
@@ -46,6 +127,7 @@ Relis le commit (git show) en plus du compte rendu. Ne valide jamais une tâche 
 Résume en quelques lignes : les tâches faites et leurs commits, ce qui reste, ce que tu me signales.
 
 ## Outils
-- Pour lire, chercher et lister des fichiers, utilise les outils read, grep et glob, pas cat, sed, head ou grep dans le shell. Le shell sert à git, gh et aux commandes du projet.
+- Pour lire, chercher et lister des fichiers, utilise les outils read, grep et glob, pas cat, sed, head ou grep dans le shell.
+- Le shell est limité aux commandes de lecture Git et GitHub explicitement autorisées. Utilise le paramètre workdir plutôt que git -C et ne contourne jamais un refus OpenCode.
 - N'enchaîne pas plusieurs commandes avec des séparateurs comme echo "====" : la sortie devient illisible.
 - Lance en parallèle les appels d'outils indépendants.
