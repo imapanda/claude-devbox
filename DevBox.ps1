@@ -482,6 +482,7 @@ function Invoke-Aws {
     param(
         [Parameter(Mandatory)][string[]]$Arguments,
         [switch]$AllowFail,
+        [switch]$AllowNotFound,
         [switch]$Raw,
         [switch]$NoProfile,
         [switch]$NoRegion,
@@ -503,9 +504,12 @@ function Invoke-Aws {
 
     $stdout = ($out | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) -join "`n"
     $stderr = ($out | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } |
-        ForEach-Object { $_.Exception.Message } | Where-Object { $_ -match '\S' }) -join "`n"
+        ForEach-Object { if ($_.Exception.Message) { $_.Exception.Message } else { $_.ToString() } } |
+        Where-Object { $_ -match '\S' }) -join "`n"
     if ($code -ne 0) {
         if ($AllowFail) { return $null }
+        if (-not $stderr) { $stderr = $stdout }
+        if ($AllowNotFound -and $stderr -match 'NotFound|NoSuchEntity|InvalidInstanceID\.NotFound|InvalidGroup\.NotFound|InvalidParameterValue.*not found') { return $null }
         throw "aws $($Arguments[0..1] -join ' ') a echoue (code $code) : $($stderr.Trim())"
     }
     if ($Raw) { return $stdout.Trim() }
@@ -692,7 +696,7 @@ function Select-Subnet {
 
 function Initialize-Iam {
     Write-Step 'Role IAM de la machine (SSM + licence DCV)'
-    $role = Invoke-Aws -Arguments @('iam', 'get-role', '--role-name', $RoleName) -AllowFail
+    $role = Invoke-Aws -Arguments @('iam', 'get-role', '--role-name', $RoleName) -AllowNotFound
     if (-not $role) {
         $trust = @{
             Version   = '2012-10-17'
@@ -717,7 +721,7 @@ function Initialize-Iam {
         Write-Ok "Role $RoleName deja present et verifie"
     }
 
-    $profileInfo = Invoke-Aws -Arguments @('iam', 'get-instance-profile', '--instance-profile-name', $RoleName) -AllowFail
+    $profileInfo = Invoke-Aws -Arguments @('iam', 'get-instance-profile', '--instance-profile-name', $RoleName) -AllowNotFound
     if (-not $profileInfo) {
         Invoke-Aws -Arguments @('iam', 'create-instance-profile', '--instance-profile-name', $RoleName,
             '--tags', "Key=Project,Value=$Name", "Key=ManagedBy,Value=$ManagedByTag") | Out-Null
@@ -1582,9 +1586,9 @@ function Remove-DevBox {
         $groups = @($sg | Where-Object { $_ })
         if ($groups.Count -gt 0) { Assert-DevBoxTags $groups[0].Tags "Groupe de securite $($State.SecurityGroupId)" }
     }
-    $role = Invoke-Aws -Arguments @('iam', 'get-role', '--role-name', $RoleName) -AllowFail
+    $role = Invoke-Aws -Arguments @('iam', 'get-role', '--role-name', $RoleName) -AllowNotFound
     if ($role) { Assert-DevBoxTags $role.Role.Tags "Role IAM $RoleName" }
-    $profile = Invoke-Aws -Arguments @('iam', 'get-instance-profile', '--instance-profile-name', $RoleName) -AllowFail
+    $profile = Invoke-Aws -Arguments @('iam', 'get-instance-profile', '--instance-profile-name', $RoleName) -AllowNotFound
     if ($profile) { Assert-DevBoxTags $profile.InstanceProfile.Tags "Profil IAM $RoleName" }
 
     Write-Step 'Suppression de la machine'
