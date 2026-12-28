@@ -503,9 +503,11 @@ function Invoke-Aws {
 
     $stdout = ($out | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) -join "`n"
     $stderr = ($out | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } |
-        ForEach-Object { $_.Exception.Message } | Where-Object { $_ -match '\S' }) -join "`n"
+        ForEach-Object { if ($_.Exception.Message) { $_.Exception.Message } else { $_.ToString() } } |
+        Where-Object { $_ -match '\S' }) -join "`n"
     if ($code -ne 0) {
         if ($AllowFail) { return $null }
+        if (-not $stderr) { $stderr = $stdout }
         if ($AllowNotFound -and $stderr -match 'NotFound|NoSuchEntity|InvalidInstanceID\.NotFound|InvalidGroup\.NotFound|InvalidParameterValue.*not found') { return $null }
         throw "aws $($Arguments[0..1] -join ' ') a echoue (code $code) : $($stderr.Trim())"
     }
