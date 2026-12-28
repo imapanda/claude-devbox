@@ -216,7 +216,7 @@ Rien à refaire sur la VM. Les deux PC peuvent être connectés en même temps ;
 | `.\DevBox.ps1` | affiche l'état de la VM |
 | `.\DevBox.ps1 -Action Cost` | coût du mois en cours (estimation à jour + montant facturé) |
 | `.\DevBox.ps1 -Action Start` | démarre la VM (et te reconnecte à AWS si besoin) |
-| `.\DevBox.ps1 -Action Stop` | arrête la VM et confirme l'état `stopped` auprès d'AWS |
+| `.\DevBox.ps1 -Action Stop` | arrête la VM et confirme l'état `stopped` auprès d'AWS, sans jamais forcer l'arrêt automatiquement |
 | `.\DevBox.ps1 -Action Dcv` | ouvre le bureau graphique dans le navigateur |
 | `.\DevBox.ps1 -Action OpenCode` | installe ou met à jour OpenCode 2 sur la VM ; avec `-DeepSeekResource` et `-DeepSeekDeployment`, ajoute Azure DeepSeek et les agents orchestrateur et exécutant |
 | `.\DevBox.ps1 -Action Password` | change le mot de passe du bureau graphique |
@@ -619,6 +619,7 @@ Installe-lui le navigateur Playwright : voir [Navigateur pour Claude](#navigateu
 | Installation incomplète | Journal sur la VM : `ssh devbox "sudo tail -n 100 /var/log/devbox-init.log"` |
 | La VM s'éteint trop tôt | Augmente le délai (`-Action Idle -IdleMinutes 30`) ou utilise `devbox-hold 2h` |
 | La VM ne s'éteint jamais | `ssh devbox "ls /var/lib/devbox/claude; journalctl -t devbox"` |
+| `-Action Stop` dépasse 15 minutes | Le script signale l'état AWS sans effectuer d'arrêt forcé. Vérifie la VM dans la console AWS et sauvegarde ton travail avant toute intervention manuelle |
 | Disque presque plein | `ssh devbox "df -h /; docker system df"` pour voir ce qui prend la place, puis `ssh devbox devbox-menage --test`. Les worktrees gardés contiennent du travail absent de GitHub : pousse-le ou supprime-les à la main |
 | Bureau graphique injoignable | `ssh devbox "sudo dcv list-sessions"`, puis relance `-Action Dcv` |
 | Caractères parasites (graphiques de `btop`) dans PowerShell | La VM s'est éteinte pendant que `btop` tournait, le terminal n'a pas été remis en état : tape `cls`, ou ferme l'onglet |
