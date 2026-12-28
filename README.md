@@ -147,6 +147,10 @@ Le script te pose quelques questions :
 
 À la fin, le script affiche « Machine prête ».
 
+L'initialisation vérifie le fingerprint de la clé NICE et le SHA-256 de l'archive DCV avant de les utiliser. L'archive est volontairement épinglée : lors d'une mise à jour DCV, il faut mettre à jour ensemble `DCV_SHA256` et `DCV_DIR` dans `DevBox.ps1`. Claude Code est requis pour créer le marqueur `/var/lib/devbox/ready`. Firefox et Playwright sont facultatifs : leurs échecs sont consignés dans `/var/lib/devbox/optional-warnings` et affichés par le script au lieu d'être ignorés.
+
+Par défaut, l'AMI Ubuntu suit le paramètre SSM `current` et les paquets APT ainsi que l'image Playwright suivent leurs dépôts : l'installation n'est donc pas reproductible à l'identique dans le temps. Les scripts d'installation Claude/OpenCode et les binaires qu'ils téléchargent restent ceux publiés par leurs fournisseurs. Pour figer la base Ubuntu, passe `-AmiId ami-...` à `Create` ; l'ID de l'AMI utilisée est mémorisé dans l'état local. `-OpenCodeVersion 2.x.y` permet également d'épingler OpenCode lors de `-Action OpenCode`.
+
 - `-AccountId` est un garde-fou : le script refuse de continuer si les identifiants pointent sur un autre compte.
 - `-BudgetEmail` est facultatif : il active une alerte e-mail si la facture approche du budget (150 $/mois par défaut).
 
@@ -376,7 +380,9 @@ Claude dispose du serveur MCP **Playwright** : un Chromium sans écran, dans un 
 ```powershell
 ssh devbox
 docker pull mcr.microsoft.com/playwright/mcp
-curl -fsSL https://claude.ai/install.sh | bash      # installe la commande claude si elle manque
+curl -fsSL https://claude.ai/install.sh -o /tmp/claude-install.sh
+bash /tmp/claude-install.sh                         # installe la commande claude si elle manque
+rm -f /tmp/claude-install.sh
 ~/.local/bin/claude mcp add --scope user playwright -- docker run -i --rm --init --network host mcr.microsoft.com/playwright/mcp
 exit
 ```
@@ -401,7 +407,7 @@ Ouvre ensuite une **nouvelle** session dans Claude Desktop (les sessions déjà 
    ```powershell
    devbox opencode
    ```
-   Le script démarre la VM si besoin et installe ou met à jour OpenCode 2 sur la VM.
+   Le script démarre la VM si besoin et installe ou met à jour OpenCode 2 sur la VM. Ajoute `-OpenCodeVersion 2.x.y` pour installer une version précise ; sans ce paramètre, la dernière version 2 est utilisée.
 3. Dans l'application : **Ajouter un serveur → Ajouter le serveur SSH**, champ **Commande hôte ou SSH** : `devbox`, puis **Se connecter**. L'application démarre elle-même le serveur OpenCode de la VM.
 4. **Ajouter un projet** → choisis un dossier de `/home/ubuntu/projets`.
 5. Connecte tes fournisseurs de modèles dans l'application (Paramètres → Fournisseurs) : les identifiants sont stockés sur la VM.
@@ -501,7 +507,7 @@ Tu peux changer dans les deux sens à tout moment : rien n'est perdu, seules les
 Le script ne l'automatise pas encore. Pour piloter la VM depuis l'application Claude (iPhone, Android) ou depuis claude.ai/code :
 
 1. Sur les plans Team et Enterprise, un Owner active **Remote Control** dans les réglages admin de Claude Code.
-2. Sur la VM, connecte Claude Code en ligne de commande (déjà installé sur les VM récentes, sinon `curl -fsSL https://claude.ai/install.sh | bash`) :
+2. Sur la VM, connecte Claude Code en ligne de commande (déjà installé sur les VM récentes, sinon `curl -fsSL https://claude.ai/install.sh -o /tmp/claude-install.sh && bash /tmp/claude-install.sh`) :
    ```bash
    claude   # puis /login
    ```
@@ -687,6 +693,7 @@ Supprime l'instance et son disque, le groupe de sécurité, le rôle IAM, le bud
 | `-AwsProfile` | `devbox` | profil AWS CLI |
 | `-AccountId` | | ID du compte AWS attendu (12 chiffres) |
 | `-Region` | `eu-west-1` | région AWS |
+| `-AmiId` | | AMI Ubuntu précise à utiliser avec `Create` (sinon paramètre SSM `current`, mémorisé après création) |
 | `-InstanceType` | `m8a.2xlarge` | type d'instance |
 | `-FutureTypes` | `c8a.4xlarge`, `m8a.4xlarge` | types vers lesquels pouvoir basculer plus tard |
 | `-DiskGb` | `100` | taille du disque en Go |
@@ -700,6 +707,7 @@ Supprime l'instance et son disque, le groupe de sécurité, le rôle IAM, le bud
 | `-DeepSeekDeployment` | | nom du déploiement DeepSeek dans Foundry (`-Action OpenCode`, mémorisé) |
 | `-OrchestratorModel` | `azure/claude-opus-5-5` | modèle de l'agent orchestrateur (mémorisé) |
 | `-ExecutorModel` | `azure-deepseek/<déploiement>#high` | modèle de l'agent exécutant (mémorisé) |
+| `-OpenCodeVersion` | dernière version 2 | version OpenCode 2 précise à installer (mémorisée) |
 
 ## Licence
 
