@@ -235,7 +235,7 @@ Les paramètres de création sont mémorisés sur le PC : ces commandes n'en dem
 | `devbox-off` | éteint la VM tout de suite |
 | `devbox-off 10` | éteint la VM dans 10 minutes (`devbox-off cancel` pour annuler) |
 | `devbox-hold 2h` | suspend l'arrêt automatique pendant 2 heures (`devbox-hold off` pour le réactiver) |
-| `devbox-menage --test` | montre ce que le [ménage automatique](#ménage-automatique) supprimerait, sans rien toucher |
+| `devbox-menage --test` | simule le [ménage automatique](#ménage-automatique) sans suppression |
 | `devbox-menage` | lance le ménage tout de suite |
 
 ### Surveiller le CPU et la RAM en direct
@@ -330,16 +330,17 @@ Chaque session en worktree et chaque sous-agent de Claude crée une copie compl�
 |---|---|
 | Cache de build Docker | inutilisé depuis 7 jours |
 | Images Docker | plus de 30 jours, aucun conteneur ne les utilise (l'image du navigateur de Claude est re-téléchargée aussitôt) |
-| Volumes Docker anonymes | aucun conteneur ne les utilise |
-| Worktrees git des dépôts de `~/projets` | aucun fichier modifié, inactifs depuis 7 jours, ouverts dans aucune session, **et** tous leurs commits sont sur GitHub ou leur PR est fusionnée |
+| Worktrees git des dépôts de `~/projets` | aucun fichier modifié, non suivi ou ignoré, inactifs depuis 7 jours, ouverts dans aucune session, **et** tous leurs commits sont atteignables depuis `origin` |
 
-Jamais touchés : les volumes nommés (bases de données des stacks Docker Compose), les branches et le dossier principal des dépôts. Un worktree qui contient du travail absent de GitHub reste en place : à toi de le pousser ou de le supprimer.
+Jamais touchés : les volumes Docker (à nettoyer manuellement et explicitement avec `docker volume prune` après vérification), les branches et le dossier principal des dépôts. Un worktree contenant un `.env`, des fichiers ignorés ou du travail absent d'`origin` reste en place. Si `git fetch origin` échoue, tous les worktrees du dépôt sont conservés par sécurité. Une PR fusionnée ne suffit plus à autoriser la suppression : les commits doivent être présents dans les références distantes.
+
+La simulation `--test` ne supprime rien, mais peut actualiser les références distantes avec `git fetch --prune origin`. Elle applique les mêmes règles de conservation que le nettoyage réel pour les worktrees.
 
 La VM limite aussi les logs de chaque conteneur Docker à 3 × 10 Mo et les journaux système à 200 Mo.
 
 | Pour | Commande (PowerShell sur le PC) |
 |---|---|
-| voir ce qui serait supprimé, sans rien toucher | `ssh devbox devbox-menage --test` |
+| simuler le nettoyage des worktrees, sans suppression | `ssh devbox devbox-menage --test` |
 | lancer le ménage tout de suite | `ssh devbox devbox-menage` |
 | voir le résultat des derniers passages | `ssh devbox "journalctl -t devbox-menage -n 5"` |
 | voir la place libre | `ssh devbox "df -h /; docker system df"` |
@@ -619,7 +620,7 @@ Installe-lui le navigateur Playwright : voir [Navigateur pour Claude](#navigateu
 | Installation incomplète | Journal sur la VM : `ssh devbox "sudo tail -n 100 /var/log/devbox-init.log"` |
 | La VM s'éteint trop tôt | Augmente le délai (`-Action Idle -IdleMinutes 30`) ou utilise `devbox-hold 2h` |
 | La VM ne s'éteint jamais | `ssh devbox "ls /var/lib/devbox/claude; journalctl -t devbox"` |
-| Disque presque plein | `ssh devbox "df -h /; docker system df"` pour voir ce qui prend la place, puis `ssh devbox devbox-menage --test`. Les worktrees gardés contiennent du travail absent de GitHub : pousse-le ou supprime-les à la main |
+| Disque presque plein | `ssh devbox "df -h /; docker system df"` pour voir ce qui prend la place, puis `ssh devbox devbox-menage --test`. Les worktrees gardés peuvent contenir des fichiers locaux ou du travail absent d'`origin` : vérifie-les avant de les supprimer à la main |
 | Bureau graphique injoignable | `ssh devbox "sudo dcv list-sessions"`, puis relance `-Action Dcv` |
 | Caractères parasites (graphiques de `btop`) dans PowerShell | La VM s'est éteinte pendant que `btop` tournait, le terminal n'a pas été remis en état : tape `cls`, ou ferme l'onglet |
 | `cd` : chemin introuvable | Le dépôt n'est pas au même endroit sur chaque PC : utilise le [raccourci `devbox`](#raccourci-devbox-recommandé) |

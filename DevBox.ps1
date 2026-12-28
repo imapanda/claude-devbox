@@ -350,11 +350,14 @@ systemctl restart systemd-journald
 
 cat > /usr/local/bin/devbox-menage <<'EOF'
 #!/bin/bash
-# Menage hebdomadaire (devbox-menage.timer). devbox-menage --test : simulation, rien n'est supprime.
+# Menage hebdomadaire (devbox-menage.timer). devbox-menage --test : simulation sans suppression.
 # Supprime le cache de build Docker inutilise depuis 7 jours, les images de plus de 30 jours sans conteneur,
-# les volumes anonymes orphelins, et les worktrees git propres, inactifs depuis 7 jours, non ouverts,
-# dont les commits sont sur GitHub ou dont la PR est fusionnee. Ne touche ni aux branches ni aux volumes nommes.
+# et les worktrees git inactifs depuis 7 jours, non ouverts, sans aucun fichier local et dont tous les commits
+# sont atteignables depuis origin. Les volumes Docker, les fichiers ignores et les branches sont conserves.
 TEST=0; [ "${1:-}" = "--test" ] && TEST=1
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$TEST" -eq 0 ]; }; then
+  echo "Usage : devbox-menage [--test]"; exit 2
+fi
 JOURS=7
 PW=mcr.microsoft.com/playwright/mcp
 libre() { df --output=avail -BM / | tail -1 | tr -dc 0-9; }
@@ -366,7 +369,6 @@ if [ "$TEST" -eq 1 ]; then
 else
   docker builder prune -af --filter until=168h >/dev/null 2>&1
   docker image prune -af --filter until=720h >/dev/null 2>&1
-  docker volume prune -f >/dev/null 2>&1
   # Le navigateur de Claude ne tourne que pendant les sessions : on garde son image prete
   docker image inspect "$PW" >/dev/null 2>&1 || docker pull -q "$PW" >/dev/null 2>&1
 fi
@@ -377,8 +379,7 @@ for gd in /home/ubuntu/projets/*/.git /home/ubuntu/*/.git; do
   [ -d "$gd" ] || continue
   repo=${gd%/.git}
   [ "$(git -C "$repo" worktree list 2>/dev/null | wc -l)" -gt 1 ] || continue
-  timeout 60 git -C "$repo" fetch -q origin 2>/dev/null
-  fus=$(cd "$repo" && timeout 60 gh pr list --state merged --limit 1000 --json headRefName --jq '.[].headRefName' 2>/dev/null)
+  if timeout 60 git -C "$repo" fetch -q --prune origin 2>/dev/null; then fetch_ok=1; else fetch_ok=0; fi
   while read -r wt; do
     [ "$wt" = "$repo" ] && continue
     [ -d "$wt" ] || continue
@@ -389,15 +390,13 @@ for gd in /home/ubuntu/projets/*/.git /home/ubuntu/*/.git; do
     rl="$(git -C "$wt" rev-parse --absolute-git-dir)/logs/HEAD"
     [ -f "$rl" ] && [ "$(stat -c %Y "$rl")" -gt "$act" ] && act=$(stat -c %Y "$rl")
     r=""
-    if printf '%s\n' "$cwds" | grep -qxF -e "$wt" || printf '%s\n' "$cwds" | grep -qF "$wt/"; then r="ouvert dans une session"
+    if [ "$fetch_ok" -eq 0 ]; then r="fetch origin impossible : conservation par securite"
+    elif printf '%s\n' "$cwds" | grep -qxF -e "$wt" || printf '%s\n' "$cwds" | grep -qF "$wt/"; then r="ouvert dans une session"
     elif [ "$act" -gt "$limite" ]; then r="actif il y a moins de $JOURS jours"
-    elif [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then r="fichiers modifies non commites"
-    else
-      n=$(git -C "$wt" rev-list --count HEAD --not --remotes 2>/dev/null || echo 1)
-      b=$(git -C "$wt" symbolic-ref -q --short HEAD)
-      if [ "$n" != "0" ] && ! { [ -n "$b" ] && printf '%s\n' "$fus" | grep -qxF "$b"; }; then
-        r="$n commit(s) absents de GitHub, pas de PR fusionnee"
-      fi
+    elif ! status=$(git -C "$wt" status --porcelain --ignored --untracked-files=all 2>/dev/null); then r="etat Git illisible : conservation par securite"
+    elif [ -n "$status" ]; then r="fichiers modifies, non suis ou ignores"
+    elif ! n=$(git -C "$wt" rev-list --count HEAD --not --remotes=origin 2>/dev/null); then r="references origin illisibles : conservation par securite"
+    elif [ "$n" != "0" ]; then r="$n commit(s) absents des references origin"
     fi
     if [ -n "$r" ]; then gar=$((gar+1)); [ "$TEST" -eq 1 ] && echo "  garde         $nom ($r)"
     elif [ "$TEST" -eq 1 ]; then sup=$((sup+1)); echo "  supprimerait  $nom"
