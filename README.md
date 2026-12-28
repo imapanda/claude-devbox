@@ -100,7 +100,7 @@ cat > devbox-policy.json <<EOF
     { "Sid": "RoleDevbox", "Effect": "Allow",
       "Action": ["iam:GetRole", "iam:CreateRole", "iam:DeleteRole", "iam:TagRole",
                  "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy",
-                 "iam:PassRole", "iam:GetInstanceProfile", "iam:CreateInstanceProfile",
+                 "iam:PassRole", "iam:GetInstanceProfile", "iam:CreateInstanceProfile", "iam:TagInstanceProfile",
                  "iam:DeleteInstanceProfile", "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile"],
       "Resource": ["arn:aws:iam::${ACCOUNT}:role/*-ec2-role", "arn:aws:iam::${ACCOUNT}:instance-profile/*-ec2-role"] },
     { "Sid": "Alias", "Effect": "Allow", "Action": "iam:ListAccountAliases", "Resource": "*" }
@@ -660,6 +660,8 @@ Ce que le script crée :
 
 - **Aucun port entrant** : SSH et le bureau graphique passent par SSM, qui exige tes identifiants AWS.
 - **Contrôle du compte** : chaque action vérifie que les identifiants pointent sur le compte attendu.
+- **Propriété des ressources** : les nouvelles instances, volumes, rôles, profils et groupes de sécurité portent `Project=<Name>` et `ManagedBy=DevBox`. `Join`, `Create` et `Remove` refusent une ressource existante sans ces tags ; le groupe de sécurité réutilisé doit aussi avoir zéro règle entrante.
+- **Migration des anciennes VM** : après avoir vérifié que les ressources vous appartiennent, ajoutez les tags requis avec `aws ec2 create-tags --resources <instance-id> <volume-id> <security-group-id> --tags Key=Project,Value=devbox Key=ManagedBy,Value=DevBox --profile devbox --region eu-west-1`, puis `aws iam tag-role --role-name devbox-ec2-role --tags Key=Project,Value=devbox Key=ManagedBy,Value=DevBox --profile devbox` et `aws iam tag-instance-profile --instance-profile-name devbox-ec2-role --tags Key=Project,Value=devbox Key=ManagedBy,Value=DevBox --profile devbox`. Adaptez les noms et la région si nécessaire ; la politique IAM doit autoriser `iam:TagInstanceProfile`.
 - **IMDSv2 obligatoire**, disque chiffré, rôle IAM de la VM limité à SSM et à la licence DCV.
 - **La clé d'accès AWS** est stockée en clair dans `%USERPROFILE%\.aws\credentials`. Pour la révoquer : console AWS > IAM > Utilisateurs > `devbox-cli` > Identifiants de sécurité.
 - **Une clé SSH par PC.** Pour révoquer un PC :
