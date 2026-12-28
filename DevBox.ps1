@@ -21,6 +21,7 @@
       Password  Change le mot de passe du bureau DCV (utilisateur ubuntu).
       Resize    Change le type d'instance (ex. -InstanceType c8a.4xlarge).
       Idle      Change le delai d'arret automatique (ex. -IdleMinutes 60).
+      Budget    Cree le budget EC2 ou ajoute les alertes e-mail manquantes sans modifier ses filtres.
       Remove    Supprime la machine, son disque et les ressources creees.
 
     Arret automatique : la VM s'eteint quand Claude n'a plus rien fait depuis -IdleMinutes minutes
@@ -49,7 +50,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Create', 'Join', 'Start', 'Stop', 'Status', 'Cost', 'Dcv', 'OpenCode', 'Password', 'Resize', 'Idle', 'Remove')]
+    [ValidateSet('Create', 'Join', 'Start', 'Stop', 'Status', 'Cost', 'Dcv', 'OpenCode', 'Password', 'Resize', 'Idle', 'Budget', 'Remove')]
     [string]$Action = 'Status',
     [string]$Name = 'devbox',
     [string]$AwsProfile = 'devbox',
@@ -862,15 +863,12 @@ function Wait-Ssh([int]$TimeoutSec = 600) {
     throw "Connexion SSH impossible apres $TimeoutSec s. Derniere erreur : $lastErr`n$(Get-SshHint)`nDiagnostic detaille : ssh -v $Name exit"
 }
 
-function Initialize-Budget([string]$Account) {
+function Initialize-Budget([string]$Account, [switch]$Required) {
     Write-Step 'Alerte budget'
     if (-not $BudgetEmail) {
-        Write-Info "Pas d'e-mail fourni : alerte non creee (relance Create avec -BudgetEmail pour l'ajouter)."
+        Write-Info "Pas d'e-mail fourni : alerte non configuree (relance -Action Budget avec -BudgetEmail pour l'ajouter)."
         return
     }
-    $existing = Invoke-Aws -Arguments @('budgets', 'describe-budget', '--account-id', $Account, '--budget-name', $BudgetName) -RegionOverride 'us-east-1' -AllowFail
-    if ($existing) { Write-Ok "Budget $BudgetName deja present"; return }
-
     $budget = @{
         BudgetName  = $BudgetName
         BudgetLimit = @{ Amount = [string]$BudgetUsd; Unit = 'USD' }
@@ -880,16 +878,54 @@ function Initialize-Budget([string]$Account) {
     }
     $subscribers = @(@{ SubscriptionType = 'EMAIL'; Address = $BudgetEmail })
     $notifications = @(
-        @{ Notification = @{ NotificationType = 'ACTUAL'; ComparisonOperator = 'GREATER_THAN'; Threshold = 80; ThresholdType = 'PERCENTAGE' }; Subscribers = $subscribers },
-        @{ Notification = @{ NotificationType = 'FORECASTED'; ComparisonOperator = 'GREATER_THAN'; Threshold = 100; ThresholdType = 'PERCENTAGE' }; Subscribers = $subscribers }
+        @{ NotificationType = 'ACTUAL'; ComparisonOperator = 'GREATER_THAN'; Threshold = 80; ThresholdType = 'PERCENTAGE' },
+        @{ NotificationType = 'ACTUAL'; ComparisonOperator = 'GREATER_THAN'; Threshold = 100; ThresholdType = 'PERCENTAGE' },
+        @{ NotificationType = 'FORECASTED'; ComparisonOperator = 'GREATER_THAN'; Threshold = 100; ThresholdType = 'PERCENTAGE' }
     )
     try {
-        Invoke-Aws -Arguments @('budgets', 'create-budget', '--account-id', $Account,
-            '--budget', (Write-TempJson 'budget.json' $budget),
-            '--notifications-with-subscribers', (Write-TempJson 'notifications.json' $notifications)) -RegionOverride 'us-east-1' | Out-Null
-        Write-Ok "E-mail a $BudgetEmail a 80 % de $BudgetUsd USD/mois (reel) et a 100 % (prevision)"
+        $budgets = @(Invoke-Aws -Arguments @('budgets', 'describe-budgets', '--account-id', $Account,
+            '--query', 'Budgets') -RegionOverride 'us-east-1')
+        $existing = @($budgets | Where-Object { $_ -and $_.BudgetName -eq $BudgetName }) | Select-Object -First 1
+        if (-not $existing) {
+            Invoke-Aws -Arguments @('budgets', 'create-budget', '--account-id', $Account,
+                '--budget', (Write-TempJson 'budget.json' $budget)) -RegionOverride 'us-east-1' | Out-Null
+        }
+        else {
+            Write-Info 'Budget existant conserve : limite et filtres inchanges.'
+        }
+        $existingNotifications = @(Invoke-Aws -Arguments @('budgets', 'describe-notifications-for-budget',
+            '--account-id', $Account, '--budget-name', $BudgetName, '--query', 'Notifications') -RegionOverride 'us-east-1')
+        foreach ($n in $notifications) {
+            $match = @($existingNotifications | Where-Object {
+                $_.NotificationType -eq $n.NotificationType -and
+                $_.ComparisonOperator -eq $n.ComparisonOperator -and
+                [double]$_.Threshold -eq [double]$n.Threshold -and
+                ($_.ThresholdType -eq $n.ThresholdType -or (-not $_.ThresholdType -and $n.ThresholdType -eq 'PERCENTAGE'))
+            }) | Select-Object -First 1
+            if (-not $match) {
+                Invoke-Aws -Arguments @('budgets', 'create-notification', '--account-id', $Account,
+                    '--budget-name', $BudgetName, '--notification', (Write-TempJson 'notification.json' $n),
+                    '--subscribers', (Write-TempJson 'subscribers.json' $subscribers)) -RegionOverride 'us-east-1' | Out-Null
+                continue
+            }
+            $currentSubscribers = @(Invoke-Aws -Arguments @('budgets', 'describe-subscribers-for-notification',
+                '--account-id', $Account, '--budget-name', $BudgetName,
+                '--notification', (Write-TempJson 'notification.json' $n), '--query', 'Subscribers') -RegionOverride 'us-east-1')
+            $hasEmail = @($currentSubscribers | Where-Object {
+                $_.SubscriptionType -eq 'EMAIL' -and $_.Address -ieq $BudgetEmail
+            }).Count -gt 0
+            if (-not $hasEmail) {
+                Invoke-Aws -Arguments @('budgets', 'create-subscriber', '--account-id', $Account,
+                    '--budget-name', $BudgetName, '--notification', (Write-TempJson 'notification.json' $n),
+                    '--subscriber', (Write-TempJson 'subscriber.json' $subscribers[0])) -RegionOverride 'us-east-1' | Out-Null
+            }
+        }
+        Write-Ok "Alertes EC2 Compute en ${Region} : e-mail a $BudgetEmail a 80 % et 100 % (reel), et a 100 % (prevision)"
     }
-    catch { Write-Warning "Budget non cree : $($_.Exception.Message)" }
+    catch {
+        if ($Required) { throw }
+        Write-Warning "Budget non configure : $($_.Exception.Message)"
+    }
 }
 
 # --------------------------------------------------------------------------------------------
@@ -1579,7 +1615,8 @@ try {
         return
     }
     Assert-Prerequisites
-    if ($Action -notin @('Create', 'Join')) { Connect-AwsAccount | Out-Null }
+    $connectedAccount = $null
+    if ($Action -notin @('Create', 'Join')) { $connectedAccount = Connect-AwsAccount }
     switch ($Action) {
         'Create'   { New-DevBox }
         'Join'     { Join-DevBox }
@@ -1592,6 +1629,7 @@ try {
         'Password' { Start-DevBox -Quiet; Set-DcvPassword }
         'Resize'   { Set-DevBoxType }
         'Idle'     { Set-IdleDelay }
+        'Budget'   { Initialize-Budget $connectedAccount -Required }
         'Remove'   { Remove-DevBox }
     }
 }

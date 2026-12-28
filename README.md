@@ -148,7 +148,7 @@ Le script te pose quelques questions :
 À la fin, le script affiche « Machine prête ».
 
 - `-AccountId` est un garde-fou : le script refuse de continuer si les identifiants pointent sur un autre compte.
-- `-BudgetEmail` est facultatif : il active une alerte e-mail si la facture approche du budget (150 $/mois par défaut).
+- `-BudgetEmail` est facultatif : il active des alertes e-mail sur les coûts **EC2 Compute de la région choisie** à 80 % et 100 % du budget réel, puis à 100 % de la prévision (150 $/mois par défaut). Ce budget ne surveille ni les autres services, ni les autres régions, ni Azure.
 
 ### Étape 5 : connecter Claude Desktop
 
@@ -221,10 +221,13 @@ Rien à refaire sur la VM. Les deux PC peuvent être connectés en même temps ;
 | `.\DevBox.ps1 -Action OpenCode` | installe ou met à jour OpenCode 2 sur la VM ; avec `-DeepSeekResource` et `-DeepSeekDeployment`, ajoute Azure DeepSeek et les agents orchestrateur et exécutant |
 | `.\DevBox.ps1 -Action Password` | change le mot de passe du bureau graphique |
 | `.\DevBox.ps1 -Action Idle -IdleMinutes 30` | change le délai d'arrêt automatique |
+| `.\DevBox.ps1 -Action Budget -BudgetEmail moi@exemple.com` | crée le budget EC2 ou ajoute les alertes et l'e-mail manquants, sans modifier les filtres ni la limite d'un budget existant |
 | `.\DevBox.ps1 -Action Resize -InstanceType c8a.4xlarge` | change la puissance de la VM |
 | `.\DevBox.ps1 -Action Join ...` | rattache un nouveau PC à la VM |
 | `.\DevBox.ps1 -Action Remove` | supprime la VM et tout ce que le script a créé |
 | `ssh devbox` | ouvre un terminal sur la VM |
+
+Avec `-Action Budget`, une erreur AWS interrompt la commande avec un code d'échec. Pendant `Create`, une erreur de budget reste un avertissement pour ne pas faire échouer une VM dont l'installation est déjà terminée.
 
 Les paramètres de création sont mémorisés sur le PC : ces commandes n'en demandent pas d'autres.
 
@@ -573,7 +576,7 @@ Le bloc OpenCode est le seul en temps réel pour l'IA : les factures AWS et Azur
    ```
    Le script installe Azure CLI si besoin et ouvre le navigateur pour `az login`. Il faut le rôle **Lecteur de gestion des coûts** (Cost Management Reader) ou **Lecteur** sur l'abonnement.
 
-Chaque consultation de Cost Explorer coûte 0,01 $. L'alerte budget par e-mail reste le filet de sécurité.
+Chaque consultation de Cost Explorer coûte 0,01 $. L'alerte budget par e-mail reste le filet de sécurité : elle porte uniquement sur **Amazon EC2 Compute dans la région de la VM**, avec seuils réels à 80 % et 100 % et seuil prévisionnel à 100 %. Elle ne couvre ni les autres services ou régions AWS, ni les coûts Azure. Pour surveiller la facture AWS complète, crée un budget séparé sans ces filtres dans la console AWS.
 
 ## Questions fréquentes
 
@@ -654,7 +657,7 @@ Ce que le script crée :
 | Logiciels | Docker et Compose, Git, GitHub CLI, Claude Code en ligne de commande, OpenCode 2 (au premier `-Action OpenCode`), navigateur Playwright pour Claude, htop et btop, bureau XFCE (clavier AZERTY), Amazon DCV, Firefox |
 | Entretien | arrêt automatique, ménage hebdomadaire `devbox-menage`, logs Docker limités à 30 Mo par conteneur, journaux système à 200 Mo |
 | Sur le PC | une clé SSH propre au PC, une entrée `devbox` dans `~/.ssh/config`, un fichier d'état dans `%USERPROFILE%\.devbox\` |
-| Budget (option) | alerte e-mail à 80 % du budget mensuel (réel) et à 100 % (prévision) |
+| Budget (option) | coûts EC2 Compute de la région de la VM ; alertes e-mail à 80 % et 100 % (réel) et à 100 % (prévision) |
 
 ## Sécurité
 
@@ -682,7 +685,7 @@ Supprime l'instance et son disque, le groupe de sécurité, le rôle IAM, le bud
 
 | Paramètre | Défaut | Rôle |
 |---|---|---|
-| `-Action` | `Status` | `Create`, `Join`, `Start`, `Stop`, `Status`, `Cost`, `Dcv`, `OpenCode`, `Password`, `Resize`, `Idle`, `Remove` |
+| `-Action` | `Status` | `Create`, `Join`, `Start`, `Stop`, `Status`, `Cost`, `Dcv`, `OpenCode`, `Password`, `Resize`, `Idle`, `Budget`, `Remove` |
 | `-Name` | `devbox` | nom de la VM, de l'hôte SSH et des ressources AWS |
 | `-AwsProfile` | `devbox` | profil AWS CLI |
 | `-AccountId` | | ID du compte AWS attendu (12 chiffres) |
@@ -692,8 +695,8 @@ Supprime l'instance et son disque, le groupe de sécurité, le rôle IAM, le bud
 | `-DiskGb` | `100` | taille du disque en Go |
 | `-DiskThroughput` | `250` | débit du disque en Mo/s |
 | `-IdleMinutes` | `15` | délai d'arrêt après la fin du travail de Claude |
-| `-BudgetUsd` | `150` | budget mensuel de l'alerte |
-| `-BudgetEmail` | | e-mail de l'alerte budget |
+| `-BudgetUsd` | `150` | budget mensuel EC2 Compute dans la région, appliqué lors de la création du budget |
+| `-BudgetEmail` | | e-mail des alertes à 80 % et 100 % (réel) et 100 % (prévision) |
 | `-AzureSubscription` | | abonnement Azure lu par `-Action Cost` (mémorisé) |
 | `-AzureResourceGroup` | | groupe de ressources Azure à isoler (mémorisé) |
 | `-DeepSeekResource` | | ressource Azure Foundry de DeepSeek, nom seul (`-Action OpenCode`, mémorisé) |
