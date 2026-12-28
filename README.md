@@ -227,6 +227,8 @@ Rien à refaire sur la VM. Les deux PC peuvent être connectés en même temps ;
 | `.\DevBox.ps1 -Action Remove` | supprime la VM et tout ce que le script a créé |
 | `ssh devbox` | ouvre un terminal sur la VM |
 
+Avec `-Action Budget`, une erreur AWS interrompt la commande avec un code d'échec. Pendant `Create`, une erreur de budget reste un avertissement pour ne pas faire échouer une VM dont l'installation est déjà terminée.
+
 Les paramètres de création sont mémorisés sur le PC : ces commandes n'en demandent pas d'autres.
 
 ### Sur la VM (terminal `ssh devbox`, ou en le demandant à Claude dans une session)

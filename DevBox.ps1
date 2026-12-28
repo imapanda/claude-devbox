@@ -863,7 +863,7 @@ function Wait-Ssh([int]$TimeoutSec = 600) {
     throw "Connexion SSH impossible apres $TimeoutSec s. Derniere erreur : $lastErr`n$(Get-SshHint)`nDiagnostic detaille : ssh -v $Name exit"
 }
 
-function Initialize-Budget([string]$Account) {
+function Initialize-Budget([string]$Account, [switch]$Required) {
     Write-Step 'Alerte budget'
     if (-not $BudgetEmail) {
         Write-Info "Pas d'e-mail fourni : alerte non configuree (relance -Action Budget avec -BudgetEmail pour l'ajouter)."
@@ -922,7 +922,10 @@ function Initialize-Budget([string]$Account) {
         }
         Write-Ok "Alertes EC2 Compute en ${Region} : e-mail a $BudgetEmail a 80 % et 100 % (reel), et a 100 % (prevision)"
     }
-    catch { Write-Warning "Budget non configure : $($_.Exception.Message)" }
+    catch {
+        if ($Required) { throw }
+        Write-Warning "Budget non configure : $($_.Exception.Message)"
+    }
 }
 
 # --------------------------------------------------------------------------------------------
@@ -1626,7 +1629,7 @@ try {
         'Password' { Start-DevBox -Quiet; Set-DcvPassword }
         'Resize'   { Set-DevBoxType }
         'Idle'     { Set-IdleDelay }
-        'Budget'   { Initialize-Budget $connectedAccount }
+        'Budget'   { Initialize-Budget $connectedAccount -Required }
         'Remove'   { Remove-DevBox }
     }
 }
